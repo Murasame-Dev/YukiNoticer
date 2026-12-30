@@ -63,11 +63,10 @@ docker-compose.override.yaml
 # Frontend (Node / Vite / pnpm)
 node_modules/
 .pnpm-store/
-web/dist/*
-!web/dist/.gitkeep
-# This prebuilt archive is a required go:embed input for `go run .`.
+/web/dist/
+/web/build/
+/web/ui.zip
 *.zip
-!/web/ui.zip
 web/.vite/
 web/*.tsbuildinfo
 npm-debug.log*

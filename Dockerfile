@@ -25,7 +25,7 @@ RUN go mod download
 COPY cmd/ ./cmd/
 COPY configs/ ./configs/
 COPY internal/ ./internal/
-COPY web/embed.go web/pack.go ./web/
+COPY web/embed.go web/pack.go web/ui.html ./web/
 COPY --from=web-builder /src/web/dist ./web/dist
 RUN cd web && go run pack.go
 RUN CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" \

@@ -156,7 +156,7 @@ export function LoginPage() {
                   <h1 id="signin-heading" className="text-2xl font-semibold tracking-tight">
                     {t('auth.loginTitle')}
                   </h1>
-                  <p className="text-sm text-muted-foreground">{t('auth.loginDesc')}</p>
+                  <p className="text-sm text-muted-foreground">{t(__YUKI_DEMO__ ? 'demo.login' : 'auth.loginDesc')}</p>
                 </div>
 
                 <form onSubmit={submitAuth} className="flex flex-col gap-5">
@@ -165,6 +165,7 @@ export function LoginPage() {
                       <FieldLabel htmlFor="login-user">{t('auth.username')}</FieldLabel>
                       <Input
                         id="login-user"
+                        disabled={__YUKI_DEMO__}
                         name="username"
                         autoComplete="username webauthn"
                         aria-describedby="signin-heading"
@@ -186,6 +187,7 @@ export function LoginPage() {
                       <InputGroup className={INPUT_GROUP_CLASS}>
                         <InputGroupInput
                           id="login-pwd"
+                          disabled={__YUKI_DEMO__}
                           name="password"
                           type={showPassword ? 'text' : 'password'}
                           autoComplete="current-password"
@@ -210,7 +212,7 @@ export function LoginPage() {
 
                   <Button type="submit" disabled={busy} className={ACTION_BTN_CLASS}>
                     {busy && <Spinner data-icon="inline-start" />}
-                    {t('auth.loginSubmit')}
+                    {t(__YUKI_DEMO__ ? 'demo.enter' : 'auth.loginSubmit')}
                   </Button>
                 </form>
 

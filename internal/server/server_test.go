@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -160,7 +161,14 @@ func TestWebhookSharingDeploymentLock(t *testing.T) {
 }
 
 func TestEmbeddedSPAHandler(t *testing.T) {
-	h := NewSPAHandlerWithFS("", "", webui.DistFS())
+	ui := webui.DistFS()
+	if ui == nil {
+		if _, err := os.Stat("../../web/ui.zip"); !os.IsNotExist(err) {
+			t.Fatalf("WebUI archive exists but could not be opened: %v", err)
+		}
+		t.Skip("source-only checkout; CI runs this test again after building the UI")
+	}
+	h := NewSPAHandlerWithFS("", "", ui)
 
 	// Root index.html
 	rec := httptest.NewRecorder()
@@ -217,5 +225,14 @@ func TestEmbeddedSPAHandler(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/unknown", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for /api/unknown, got %d", rec.Code)
+	}
+}
+
+func TestSourceOnlySPA(t *testing.T) {
+	h := NewSPAHandlerWithFS("", "", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/", nil))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "pnpm --dir web run build") {
+		t.Fatal("missing instructions for source-only checkout")
 	}
 }

@@ -70,6 +70,17 @@ func Main(version, commit, buildDate string) {
 		logger.Info("using built-in default config (no config file loaded)")
 	}
 
+	webDir := cfg.Server.WebDir
+	embeddedUI := webui.DistFS()
+	if version == "dev" && embeddedUI == nil && webDir == "" && cfg.Server.WebProxy == "" {
+		webDir = localWebUI(logger)
+	}
+	uiMode := server.ResolveWebUIMode(webDir, cfg.Server.WebProxy, embeddedUI)
+	if uiMode == "none" {
+		logger.Warn("WebUI not built; serving API and setup instructions only")
+	}
+	spa := server.NewSPAHandlerWithFS(webDir, cfg.Server.WebProxy, embeddedUI)
+
 	cipher, err := crypto.NewCipher(cfg.Security.MasterKey)
 	if err != nil {
 		logger.Error("failed to initialize encryption cipher", "err", err)
@@ -138,13 +149,6 @@ func Main(version, commit, buildDate string) {
 	srvMgr.SetMetricsHandler(wrapMetricsAuth(collector, auth, cfg.Security.MetricsToken))
 
 	api := admin.NewAPI(cfg, store, auth, corsMgr, obMgr, notifReg, collector, cards, dispatcher, srvMgr, policies)
-	embeddedUI := webui.DistFS()
-	uiMode := server.ResolveWebUIMode(cfg.Server.WebDir, cfg.Server.WebProxy, embeddedUI)
-	if uiMode == "none" {
-		logger.Error("WebUI unavailable: restore web/ui.zip or specify --web-dir or --web-proxy")
-		os.Exit(1)
-	}
-	spa := server.NewSPAHandlerWithFS(cfg.Server.WebDir, cfg.Server.WebProxy, embeddedUI)
 	primaryHandler := srvMgr.BuildPrimaryHandler(api.Handler(), obMgr.HandleWSServer, obMgr.HandleHTTPPost, spa)
 
 	if err := srvMgr.StartPrimary(primaryHandler); err != nil {

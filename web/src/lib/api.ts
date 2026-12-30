@@ -15,6 +15,15 @@ export class ApiError extends Error {
   }
 }
 
+// Keep the fixture module out of normal development and production builds.
+export async function apiRequest(url: string, init: RequestInit): Promise<Response> {
+  if (__YUKI_DEMO__) {
+    const { demoRequest } = await import('@/demo/api')
+    return demoRequest(url, init)
+  }
+  return fetch(url, init)
+}
+
 export async function apiFetch<T = unknown>(
   url: string,
   init: ApiFetchInit = {},
@@ -28,7 +37,7 @@ export async function apiFetch<T = unknown>(
     pageLoading.start()
   }
   try {
-    const resp = await fetch(url, {
+    const resp = await apiRequest(url, {
       credentials: 'include',
       ...fetchInit,
       headers,

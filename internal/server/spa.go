@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	webui "yukinoticer/web"
 )
 
 func NewSPAHandler(webDir string) http.Handler {
@@ -151,16 +153,6 @@ func setStaticCacheHeader(w http.ResponseWriter, urlPath string) {
 
 func writeDevPlaceholder(w http.ResponseWriter) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(`<!doctype html>
-<html lang="zh-CN">
-<head><meta charset="utf-8"><title>YukiNoticer</title>
-<style>body{font-family:system-ui,sans-serif;max-width:600px;margin:12vh auto;padding:0 24px;line-height:1.6;color:#171717}code{background:#f4f4f5;padding:2px 6px;border-radius:4px}</style>
-</head>
-<body>
-<h1>YukiNoticer API Running</h1>
-<p>WebUI bundle is not built or embedded yet.</p>
-<p>Use <code>go run .</code> with the bundled WebUI, or specify <code>--web-dir</code> or <code>--web-proxy</code>.</p>
-</body>
-</html>`))
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(webui.SetupPage())
 }

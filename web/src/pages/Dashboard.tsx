@@ -97,6 +97,7 @@ export function DashboardPage() {
     <div className="flex flex-col gap-6">
       <PageHeader
         title={t('nav.dashboard')}
+        description={__YUKI_DEMO__ ? t('demo.hint') : undefined}
         actions={
           <>
             <ToggleGroup

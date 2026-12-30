@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>YukiNoticer · WebUI</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px/1.7 system-ui, sans-serif; }
+    body { max-width: 38rem; margin: 12vh auto; padding: 0 1.5rem; }
+    pre { padding: 1rem; background: #8882; border-radius: .5rem; overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <h1>YukiNoticer</h1>
+  <p>API 已启动，当前程序尚未包含 WebUI。</p>
+  <p>源码运行请安装 Node.js 和 pnpm，在项目根目录构建前端后重启：</p>
+  <pre>pnpm --dir web install --frozen-lockfile
+pnpm --dir web run build
+go run .</pre>
+  <p>也可使用已内嵌 WebUI 的发布版，或通过 <code>--web-dir</code> 指定已有静态资源目录。</p>
+</body>
+</html>

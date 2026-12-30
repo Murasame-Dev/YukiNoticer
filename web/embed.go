@@ -1,20 +1,31 @@
-// Package web exposes the prebuilt UI without a Node.js runtime or a local dist directory.
+// Package web exposes the optional local WebUI build and a source-only setup page.
 package web
 
 import (
 	"archive/zip"
 	"bytes"
-	_ "embed"
+	"embed"
 	"io/fs"
 )
 
 //go:generate go run pack.go
 
-//go:embed ui.zip
-var bundle []byte
+// ui.html is always present; ui.zip is generated locally and never tracked.
+//
+//go:embed ui.*
+var assets embed.FS
+
+func SetupPage() []byte {
+	page, _ := assets.ReadFile("ui.html")
+	return page
+}
 
 // DistFS serves files directly from the embedded archive, without extracting to disk.
 func DistFS() fs.FS {
+	bundle, err := assets.ReadFile("ui.zip")
+	if err != nil {
+		return nil
+	}
 	reader, err := zip.NewReader(bytes.NewReader(bundle), int64(len(bundle)))
 	if err != nil {
 		return nil

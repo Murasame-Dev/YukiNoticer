@@ -105,6 +105,10 @@ export const zhCN = {
   'dock.closeMenu': '关闭菜单',
 
   // TopBar
+  'demo.label': '演示',
+  'demo.hint': '本地示例数据，不会发送真实通知。刷新页面即可还原。',
+  'demo.login': '本地演示无需账号和密码。',
+  'demo.enter': '进入演示看板',
   'topbar.quickJump': '快速跳转',
   'topbar.quickJumpDesc': '搜索页面、子页或工作空间并快速跳转。',
   'topbar.searchPlaceholder': '输入页面或关键字...',

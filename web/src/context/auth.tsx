@@ -160,7 +160,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         initialized,
         loading,
-        isDemoMode: false,
+        isDemoMode: __YUKI_DEMO__,
         passkeyEnabled,
         oauthProviders,
         login,

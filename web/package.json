@@ -8,6 +8,7 @@
   "description": "React 19 + Tailwind CSS v4 + shadcn/ui (radix-nova) console & dashboard template",
   "scripts": {
     "dev": "vite",
+    "dev:demo": "vite --mode demo",
     "build": "pnpm run build:dist && go run pack.go",
     "build:dist": "tsc -b && vite build",
     "preview": "vite preview",

@@ -1,5 +1,6 @@
 import 'webauthn-polyfills'
 import { API_ENDPOINTS } from '@/config'
+import { apiRequest } from '@/lib/api'
 import type { PasskeyCredentialItem, UserProfile } from '@/types'
 
 type PasskeyCapabilities = {
@@ -117,7 +118,7 @@ export async function authenticateWithPasskey(opts: {
   let serverRpId = ''
   let publicKey: PublicKeyCredentialRequestOptions
   try {
-    const optRes = await fetch(API_ENDPOINTS.passkeyLoginOptions, {
+    const optRes = await apiRequest(API_ENDPOINTS.passkeyLoginOptions, {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
@@ -156,7 +157,7 @@ export async function authenticateWithPasskey(opts: {
   const encoded = (credential as unknown as { toJSON: () => { id: string } & Record<string, unknown> }).toJSON()
 
   try {
-    const verRes = await fetch(API_ENDPOINTS.passkeyLoginVerify, {
+    const verRes = await apiRequest(API_ENDPOINTS.passkeyLoginVerify, {
       method: 'POST',
       credentials: 'include',
       headers: {
@@ -189,7 +190,7 @@ export async function registerPasskey(customName?: string): Promise<PasskeyCrede
     throw new Error('Passkeys are not supported in this browser')
   }
 
-  const optRes = await fetch(API_ENDPOINTS.passkeyRegisterOptions, {
+  const optRes = await apiRequest(API_ENDPOINTS.passkeyRegisterOptions, {
     method: 'POST',
     credentials: 'include',
     headers: { 'Content-Type': 'application/json' },
@@ -214,7 +215,7 @@ export async function registerPasskey(customName?: string): Promise<PasskeyCrede
 
   const query = customName?.trim() ? `?name=${encodeURIComponent(customName.trim())}` : ''
   try {
-    const verRes = await fetch(`${API_ENDPOINTS.passkeyRegisterVerify}${query}`, {
+    const verRes = await apiRequest(`${API_ENDPOINTS.passkeyRegisterVerify}${query}`, {
       method: 'POST',
       credentials: 'include',
       headers: {

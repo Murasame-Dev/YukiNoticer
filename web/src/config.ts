@@ -25,7 +25,7 @@ export const APP_CONFIG = {
   favicon: '/favicon.svg',
   logo: '/brand-logo.svg',
   locale: (rawLocale === 'en-US' ? 'en-US' : 'zh-CN') as Locale,
-  authMode: 'api' as const,
+  authMode: __YUKI_DEMO__ ? 'demo' as const : 'api' as const,
   defaultTheme: 'system' as 'system' | 'light' | 'dark',
   allowRegistration: false,
   toastPosition: 'bottom-right' as OverlayPosition,

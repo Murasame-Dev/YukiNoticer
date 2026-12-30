@@ -13,6 +13,7 @@ data/
 configs/config.yaml
 web/node_modules/
 web/dist/
+web/build/
 web/ui.zip
 web/.env
 scripts/

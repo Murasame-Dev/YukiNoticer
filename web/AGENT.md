@@ -15,16 +15,15 @@
 - 执行 `pnpm dev` 启动 Vite 开发服务器（默认 `http://localhost:5173`），支持模块热更新（HMR）。
 - 站点名称、标签页图标（`favicon`）、默认主题、默认语言、认证路由常量、接口映射、默认壁纸与侧边栏导航（含页内子页面）统一维护在 **`src/config.ts`**，修改后页面自动刷新生效。
 
-### 1.2 演示模式（`VITE_AUTH_MODE=demo`）调试技巧
-- **角色切换与权限调试**：点击左下角用户菜单，可直接切换「管理员 / 普通用户」视图，验证 `adminOnly` 菜单与管理路由的可见性。
-- **认证舞台与子路由调试**：从左下角用户菜单或 `⌘K` 命令面板直接访问 `/login`、`/register`、`/recovery`、`/setup`（`/forgot-password` 会重定向至 `/recovery`）；也可直接访问带 Hash 的子页面，例如 `/admin/settings#notice`、`/admin/settings#wallpaper`、`/components#overlays`（`/settings#notice` 会保留 Hash 重定向至 `/admin/settings#notice`，兼容旧别名 `#alerts` 自动规整为 `#notice`）。
-- **加载条与任务进度调试**：路由切换会自动触发顶部 `TopLoadingBar`；在「组件规范 → 弹层与反馈」（`/components#overlays`）页可点击「触发顶部加载条」与「启动任务 Toast」单独调试视觉与状态收敛。
+### 1.2 演示模式（`pnpm dev:demo`）调试技巧
+- 演示模式不使用后端或真实凭据，直接打开管理员看板。普通 `pnpm dev` 和生产构建不加载模拟数据。
+- 可直接访问 `/routes?workspace=ci`、`/channels#onebot`、`/logs#deadletter` 和 `/admin/settings#listeners`。新增页面依赖的接口请同步检查 `src/demo/api.ts`。
 - **主题多轮切换调试**：在 `/login` 认证舞台与控制台页面分别连续执行 `亮色 → 暗色 → 亮色 → 暗色` 多轮切换，确认无残余 `view-transition` WAAPI 动画，且左侧壁纸与侧栏不出现黑底或左缘白边裁切。
-- **重置本地状态**：在浏览器 DevTools → Application → Local Storage 中清理 `shadcn-template:settings`、`shadcn-template:workspaces`、`shadcn-template:auth` 即可恢复初始演示数据。
+- **重置演示数据**：刷新当前标签页即可。
 - **减弱动效调试**：在 DevTools → Rendering 中切换 `Emulate CSS media feature prefers-reduced-motion: reduce`，确认入场动画、按压缩放、滑页与主题扩散动画均能安全降级。
 
-### 1.3 真实后端（`VITE_AUTH_MODE=api`）联调
-- 复制 `.env.example` 为 `.env`，设置 `VITE_AUTH_MODE=api` 和 `VITE_API_TARGET=http://127.0.0.1:8000` 后重启 `pnpm dev`，Vite 会自动将 `/api` 代理至目标地址。
+### 1.3 真实后端联调
+- `pnpm dev` 默认代理到 `http://127.0.0.1:8080`，可在 `.env` 中用 `VITE_API_TARGET` 覆盖。
 - 接口路径统一在 `src/config.ts` 的 `API_ENDPOINTS` 中调整，无需散落修改业务组件。
 - `apiFetch`（`src/lib/api.ts`）默认会自动驱动顶部加载条；对于后台轮询或静默请求，传入 `{ skipLoadingBar: true }` 避免反复触发加载条。
 

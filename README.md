@@ -4,13 +4,15 @@
 
 ## 一条命令启动
 
-安装 Go 1.27 或更高版本，在仓库根目录执行：
+安装 Go 1.27 或更高版本。全新克隆的源码不含 Web 构建产物；若要同时使用管理页面，请先准备 Node.js 24 和 pnpm 11。在仓库根目录执行：
 
 ```bash
 go run .
 ```
 
-打开终端显示的地址（默认 <http://localhost:8080>）。首次启动会自动创建配置和 SQLite 数据库，浏览器会引导你创建管理员。按 `Ctrl+C` 停止。首次编译可能需要联网下载 Go 模块；**运行不需要 Node.js、pnpm、另一个前端进程或本地 `web/dist`**。
+首次启动时，程序在源码目录按需安装锁定的前端依赖、构建 WebUI，再启动 API 和管理页面。首次编译可能需要联网下载依赖。打开终端显示的地址（默认 <http://localhost:8080>），首次使用 SQLite 会自动创建配置和数据库。按 `Ctrl+C` 停止。
+
+如果没有 pnpm 或前端构建失败，Go 服务仍会启动，首页会显示构建说明。指定 `--web-dir` 或 `--web-proxy` 可跳过自动构建。**发布版二进制和 Docker 镜像已内嵌 WebUI，使用时无需 Node.js 或 pnpm。**
 
 默认监听 `0.0.0.0:8080`。只在本机试用或端口被占用时，可用 `go run . --listen 127.0.0.1:9090`。升级已有实例请先阅读下方「从旧版升级」，不要覆盖原配置和密钥。
 
@@ -44,7 +46,7 @@ internal/renderer/     模板渲染、字段映射、黑名单词与纯 Go 图�
 internal/webhook/      Webhook 校验流水线与异步 Worker Pool 分发器
 internal/server/       多端口监听管理与 SPA 静态资源托管
 internal/admin/        管理平面 REST API
-web/                   React 管理前端；ui.zip 是随源码分发的 go:embed 资源包
+web/                   React 管理前端源码和本地打包工具（构建产物不入库）
 scripts/start.bat       一体化启动脚本（单端口直接访问 WebUI + API）
 scripts/dev.bat         前后端分离热更新联调脚本
 scripts/build.bat       一键构建内嵌 WebUI 的单文件可执行程序
@@ -94,6 +96,19 @@ security:
 
 ## 其他启动方式与前端开发
 
+### 仅预览 WebUI（不需要 Go）
+
+在仓库根目录使用 Node.js 24 和 pnpm 11：
+
+```bash
+pnpm --dir web install --frozen-lockfile  # 首次安装依赖
+pnpm --dir web dev:demo
+```
+
+打开 Vite 输出的地址（默认 `http://localhost:5173`），无需初始化或登录即可查看演示看板。在 `web` 目录内也可直接执行 `pnpm dev:demo`。演示数据只保存在当前标签页内存中，刷新还原。此模式不代理后端请求，不会实际发送通知。
+
+### 启动真实服务与联调
+
 1. **传入参数**：原入口 `go run ./cmd/yukinoticer` 仍然可用，Windows 的 `scripts\start.bat` 也会调用根目录入口。
    ```bash
    go run . --version
@@ -132,19 +147,18 @@ security:
 
 ## 生产构建与测试
 
-仅构建单文件程序时可直接执行 `go build -o yukinoticer .`（Windows 建议输出为 `yukinoticer.exe`）。无需重新构建前端。
+从源码生成包含 WebUI 的单文件程序时，先在本地构建前端，再编译 Go：
 
 ```powershell
-go vet ./...
-go test ./...
-
-# 仅修改前端源码时需要 Node.js 24、pnpm 11 和 Go
 pnpm --dir web install --frozen-lockfile
 pnpm --dir web run audit:ui
 pnpm --dir web run build
+go vet ./...
+go test ./...
+go build -o yukinoticer .  # Windows 可用 -o yukinoticer.exe
 ```
 
-`build` 会先构建 `web/dist`，再用 `web/pack.go` 生成 `web/ui.zip`。修改前端时请将最新资源包与源码一起提交，否则全新检出会使用旧页面。已有 `web/dist` 时可用 `go generate ./web` 单独重新打包。仅需静态网站时使用 `pnpm --dir web run build:dist`。开发时可通过 `--web-dir` 或 `--web-proxy` 覆盖内嵌前端。
+`build` 会先构建 `web/dist`，再用 `web/pack.go` 生成 `web/ui.zip`，供下一次 Go 编译嵌入。**两者都只在本地或 CI 中生成，不要提交到 Git。** 修改前端源码后重新执行 `pnpm --dir web run build`，或使用 Vite 热更新。已有 `web/dist` 时可用 `go generate ./web` 单独重新打包。仅需静态网站时使用 `pnpm --dir web run build:dist`。
 
 Windows 一键重新构建前端和 Go 二进制：`scripts\build.bat`。Docker 和发布工作流也会从前端源码重新生成内嵌资源。
 

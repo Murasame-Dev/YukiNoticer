@@ -62,7 +62,7 @@ import { API_ENDPOINTS, APP_CONFIG, OVERLAY_POSITION_OPTIONS } from '@/config'
 import { useAppSettings } from '@/context/app-settings'
 import { useHashTab } from '@/hooks/use-hash-tab'
 import { SUPPORTED_LOCALES, useI18n } from '@/i18n'
-import { apiFetch } from '@/lib/api'
+import { apiFetch, apiRequest } from '@/lib/api'
 import { copyText } from '@/lib/clipboard'
 import type {
   CORSConfig,
@@ -321,7 +321,7 @@ export function SettingsPage() {
   const handlePreviewFontCard = async () => {
     setPreviewing(true)
     try {
-      const res = await fetch(API_ENDPOINTS.fontPreview, {
+      const res = await apiRequest(API_ENDPOINTS.fontPreview, {
         method: 'POST',
         credentials: 'include',
         headers: { 'Content-Type': 'application/json' },

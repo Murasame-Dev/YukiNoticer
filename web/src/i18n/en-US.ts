@@ -107,6 +107,10 @@ export const enUS: TranslationDict = {
   'dock.closeMenu': 'Close menu',
 
   // TopBar
+  'demo.label': 'Demo',
+  'demo.hint': 'Local sample data only. No notifications are sent. Reload the page to reset.',
+  'demo.login': 'No credentials are needed for this local demo.',
+  'demo.enter': 'Open demo dashboard',
   'topbar.quickJump': 'Quick Jump',
   'topbar.quickJumpDesc': 'Jump to pages, sub-tabs, or workspaces.',
   'topbar.searchPlaceholder': 'Type a page or keyword...',
