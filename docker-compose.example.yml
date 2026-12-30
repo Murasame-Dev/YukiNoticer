@@ -1,0 +1,13 @@
+services:
+  yukinoticer:
+    image: ghcr.io/<owner>/<repo>:latest
+    container_name: yukinoticer
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+      # Optional isolated webhook-only port (enable in ./configs/config.yaml -> server.webhook_ports)
+      # - "8081:8081"
+    volumes:
+      - ./configs:/app/configs
+      - ./data:/app/data
+      - ./fonts:/app/fonts

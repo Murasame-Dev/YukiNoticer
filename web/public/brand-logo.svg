@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <linearGradient id="yn-bg" x1="24" y1="16" x2="232" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1e293b" />
+      <stop offset="52%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#172554" />
+    </linearGradient>
+    <linearGradient id="yn-accent" x1="64" y1="64" x2="192" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7dd3fc" />
+      <stop offset="55%" stop-color="#e0f2fe" />
+      <stop offset="100%" stop-color="#a5b4fc" />
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#yn-bg)" />
+  <rect x="8" y="8" width="240" height="240" rx="50" stroke="#93c5fd" stroke-opacity="0.22" stroke-width="3" />
+  <circle cx="128" cy="128" r="80" stroke="#7dd3fc" stroke-opacity="0.34" stroke-width="9" stroke-dasharray="22 14" stroke-linecap="round" />
+  <g stroke="url(#yn-accent)" stroke-width="15" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="128" y1="60" x2="128" y2="196" />
+    <line x1="69" y1="94" x2="187" y2="162" />
+    <line x1="187" y1="94" x2="69" y2="162" />
+    <polyline points="110,80 128,96 146,80" stroke-width="11" />
+    <polyline points="110,176 128,160 146,176" stroke-width="11" />
+  </g>
+  <circle cx="128" cy="128" r="15" fill="#f8fafc" />
+  <circle cx="188" cy="68" r="14" fill="#38bdf8" />
+  <circle cx="188" cy="68" r="6" fill="#e0f2fe" />
+</svg>

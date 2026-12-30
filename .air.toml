@@ -1,0 +1,16 @@
+root = "."
+tmp_dir = "tmp"
+
+[build]
+  cmd = "go build -o ./tmp/yukinoticer.exe ./cmd/yukinoticer"
+  bin = "tmp/yukinoticer.exe"
+  include_ext = ["go", "yaml", "yml"]
+  exclude_dir = ["web", "data", "tmp", "bin", ".git", "webhookbot", "shadcn-ui-template"]
+  delay = 500
+  stop_on_error = true
+
+[log]
+  time = true
+
+[misc]
+  clean_on_exit = true

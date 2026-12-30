@@ -1,0 +1,189 @@
+name: Build and Release Binaries
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional version label (defaults to dev-<short-sha>)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  verify-and-build-web:
+    name: Verify backend & build WebUI
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet and test Go backend
+        run: |
+          CGO_ENABLED=0 go vet ./...
+          CGO_ENABLED=0 go test -v ./...
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.17.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install, check, and build WebUI
+        run: |
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web run typecheck
+          pnpm --dir web run audit:ui
+          pnpm --dir web run build
+
+      - name: Upload built WebUI assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+          include-hidden-files: true
+          retention-days: 3
+
+  build-binaries:
+    name: Build ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: verify-and-build-web
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            ext: ''
+            archive: tar.gz
+          - goos: linux
+            goarch: arm64
+            ext: ''
+            archive: tar.gz
+          - goos: darwin
+            goarch: amd64
+            ext: ''
+            archive: tar.gz
+          - goos: darwin
+            goarch: arm64
+            ext: ''
+            archive: tar.gz
+          - goos: windows
+            goarch: amd64
+            ext: '.exe'
+            archive: zip
+          - goos: windows
+            goarch: arm64
+            ext: '.exe'
+            archive: zip
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download built WebUI assets
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist
+          path: web/dist
+
+      - name: Build and package binary
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          elif [[ -n "${INPUT_VERSION}" ]]; then
+            VERSION="${INPUT_VERSION}"
+          else
+            VERSION="dev-${GITHUB_SHA::7}"
+          fi
+          COMMIT="${GITHUB_SHA::7}"
+          BUILD_DATE="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          STAGE_DIR="dist/stage"
+          OUT_DIR="dist/release"
+          BIN_NAME="yukinoticer${{ matrix.ext }}"
+          PKG_NAME="yukinoticer_${VERSION}_${{ matrix.goos }}_${{ matrix.goarch }}"
+
+          mkdir -p "${STAGE_DIR}" "${OUT_DIR}"
+
+          CGO_ENABLED=0 GOOS="${{ matrix.goos }}" GOARCH="${{ matrix.goarch }}" \
+            go build -trimpath \
+            -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildDate=${BUILD_DATE}" \
+            -o "${STAGE_DIR}/${BIN_NAME}" ./cmd/yukinoticer
+
+          if [[ "${{ matrix.goos }}" == "linux" && "${{ matrix.goarch }}" == "amd64" ]]; then
+            "${STAGE_DIR}/${BIN_NAME}" --version
+          fi
+
+          cp configs/config.example.yaml "${STAGE_DIR}/config.example.yaml"
+          cp README.md "${STAGE_DIR}/README.md"
+
+          if [[ "${{ matrix.archive }}" == "zip" ]]; then
+            (cd "${STAGE_DIR}" && zip -r "../release/${PKG_NAME}.zip" "${BIN_NAME}" config.example.yaml README.md)
+            ARCHIVE_FILE="${PKG_NAME}.zip"
+          else
+            tar -C "${STAGE_DIR}" -czf "${OUT_DIR}/${PKG_NAME}.tar.gz" "${BIN_NAME}" config.example.yaml README.md
+            ARCHIVE_FILE="${PKG_NAME}.tar.gz"
+          fi
+
+          (cd "${OUT_DIR}" && sha256sum "${ARCHIVE_FILE}" > "${ARCHIVE_FILE}.sha256")
+          ls -lh "${OUT_DIR}"
+
+      - name: Upload binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: binary-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: dist/release/*
+          retention-days: 14
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: build-binaries
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all release archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: binary-*
+          merge-multiple: true
+          path: dist/all
+
+      - name: Generate combined checksums.txt
+        shell: bash
+        run: |
+          cd dist/all
+          cat *.sha256 | sort -k2 > checksums.txt
+          rm -f *.sha256
+          cat checksums.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/all/*
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}

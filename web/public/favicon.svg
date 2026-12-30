@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <style>
+    .bg { fill: #0f172a; }
+    .ring { stroke: #38bdf8; }
+    .crystal { stroke: #f8fafc; }
+    .dot { fill: #38bdf8; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #f8fafc; }
+      .ring { stroke: #0284c7; }
+      .crystal { stroke: #0f172a; }
+      .dot { fill: #0284c7; }
+    }
+  </style>
+  <rect class="bg" width="256" height="256" rx="56" />
+  <circle class="ring" cx="128" cy="128" r="78" stroke-width="10" stroke-opacity="0.32" stroke-dasharray="18 14" stroke-linecap="round" />
+  <g class="crystal" stroke-width="16" stroke-linecap="round" stroke-linejoin="round">
+    <line x1="128" y1="62" x2="128" y2="194" />
+    <line x1="71" y1="95" x2="185" y2="161" />
+    <line x1="185" y1="95" x2="71" y2="161" />
+    <polyline points="111,81 128,96 145,81" stroke-width="12" />
+    <polyline points="111,175 128,160 145,175" stroke-width="12" />
+  </g>
+  <circle class="dot" cx="128" cy="128" r="16" />
+  <circle class="dot" cx="188" cy="68" r="13" />
+</svg>
