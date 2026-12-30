@@ -11,14 +11,19 @@ type ruleCache struct {
 	blackWordsLoaded bool
 	blackWords       []BlackWord
 
-	sysConfig map[string]string
-	sysLoaded map[string]bool
+	// Keep settings independent from the field map and blackword locks.
+	sysMu     sync.RWMutex
+	sysConfig map[string]cachedSetting
+}
+
+type cachedSetting struct {
+	value  string
+	exists bool
 }
 
 func newRuleCache() *ruleCache {
 	return &ruleCache{
-		sysConfig: make(map[string]string),
-		sysLoaded: make(map[string]bool),
+		sysConfig: make(map[string]cachedSetting),
 	}
 }
 
@@ -78,27 +83,4 @@ func (c *ruleCache) invalidateBlackWords() {
 	defer c.mu.Unlock()
 	c.blackWordsLoaded = false
 	c.blackWords = nil
-}
-
-func (c *ruleCache) getSysConfig(key string) (string, bool) {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	if !c.sysLoaded[key] {
-		return "", false
-	}
-	return c.sysConfig[key], true
-}
-
-func (c *ruleCache) setSysConfig(key, value string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.sysConfig[key] = value
-	c.sysLoaded[key] = true
-}
-
-func (c *ruleCache) invalidateSysConfig(key string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	delete(c.sysConfig, key)
-	delete(c.sysLoaded, key)
 }

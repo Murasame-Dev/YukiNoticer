@@ -15,6 +15,7 @@ import (
 	"yukinoticer/internal/notifier"
 	"yukinoticer/internal/onebot"
 	"yukinoticer/internal/renderer"
+	"yukinoticer/internal/settings"
 )
 
 type DeliveryJob struct {
@@ -37,12 +38,13 @@ type DispatchResult struct {
 }
 
 type Dispatcher struct {
-	store    *db.Store
-	notifier *notifier.Registry
-	cards    *renderer.CardRenderer
-	metrics  *metrics.Collector
-	cfg      config.WorkerConfig
-	logger   *slog.Logger
+	store       *db.Store
+	notifier    *notifier.Registry
+	cards       *renderer.CardRenderer
+	metrics     *metrics.Collector
+	concurrency int
+	policies    *settings.Manager
+	logger      *slog.Logger
 
 	notifyCh chan struct{}
 	stop     chan struct{}
@@ -50,23 +52,24 @@ type Dispatcher struct {
 	once     sync.Once
 }
 
-func NewDispatcher(store *db.Store, ob *onebot.Manager, cards *renderer.CardRenderer, cfg config.WorkerConfig, logger *slog.Logger) *Dispatcher {
-	return NewDispatcherWithNotifier(store, notifier.NewRegistry(store, ob, nil, time.Duration(cfg.OneBotTimeoutMs)*time.Millisecond), cards, nil, cfg, logger)
+func NewDispatcher(store *db.Store, ob *onebot.Manager, cards *renderer.CardRenderer, cfg config.WorkerConfig, policies *settings.Manager, logger *slog.Logger) *Dispatcher {
+	return NewDispatcherWithNotifier(store, notifier.NewRegistry(store, ob, nil, time.Duration(cfg.OneBotTimeoutMs)*time.Millisecond), cards, nil, cfg.Concurrency, policies, logger)
 }
 
-func NewDispatcherWithNotifier(store *db.Store, reg *notifier.Registry, cards *renderer.CardRenderer, m *metrics.Collector, cfg config.WorkerConfig, logger *slog.Logger) *Dispatcher {
+func NewDispatcherWithNotifier(store *db.Store, reg *notifier.Registry, cards *renderer.CardRenderer, m *metrics.Collector, concurrency int, policies *settings.Manager, logger *slog.Logger) *Dispatcher {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &Dispatcher{
-		store:    store,
-		notifier: reg,
-		cards:    cards,
-		metrics:  m,
-		cfg:      cfg,
-		logger:   logger,
-		notifyCh: make(chan struct{}, 1),
-		stop:     make(chan struct{}),
+		store:       store,
+		notifier:    reg,
+		cards:       cards,
+		metrics:     m,
+		concurrency: concurrency,
+		policies:    policies,
+		logger:      logger,
+		notifyCh:    make(chan struct{}, 1),
+		stop:        make(chan struct{}),
 	}
 }
 
@@ -74,19 +77,16 @@ func (d *Dispatcher) Start() {
 	if recovered, err := d.store.RecoverStuckJobs(context.Background()); err == nil && recovered > 0 {
 		d.logger.Info("recovered interrupted delivery jobs", "count", recovered)
 	}
-	workers := d.cfg.Concurrency
-	if workers <= 0 {
-		workers = 4
-	}
-	if workers > 8 {
-		// SQLite single-writer pools stay snappy with up to 8 polling workers
-		if d.store.Dialect == db.DialectSQLite {
-			workers = 4
-		}
-	}
-	_ = workers
 	d.wg.Add(1)
-	go d.pollLoop(workers)
+	go d.pollLoop(d.Concurrency())
+}
+
+// Concurrency is the effective worker limit, not just the deployment setting.
+func (d *Dispatcher) Concurrency() int {
+	if d.concurrency <= 0 || (d.concurrency > 8 && d.store.Dialect == db.DialectSQLite) {
+		return 4
+	}
+	return d.concurrency
 }
 
 func (d *Dispatcher) Shutdown(ctx context.Context) {
@@ -117,7 +117,7 @@ func (d *Dispatcher) Submit(ctx context.Context, job DeliveryJob) (*db.DeliveryJ
 		b, _ := json.Marshal(job.PayloadMap)
 		payload = string(b)
 	}
-	maxAttempts := d.cfg.DeliveryRetries + 1
+	maxAttempts := d.policies.Snapshot().DeliveryRetries + 1
 	if maxAttempts < 1 {
 		maxAttempts = 1
 	}
@@ -192,6 +192,15 @@ func (d *Dispatcher) pollLoop(concurrency int) {
 	}
 }
 
+// Cap before shifting: existing jobs can have larger retry counts than the UI permits.
+func retryDelay(ms, attempt int) time.Duration {
+	const limit = 2 * time.Minute
+	if ms >= int(limit/time.Millisecond) || attempt > 17 {
+		return limit
+	}
+	return min(limit, time.Duration(ms)*time.Millisecond<<max(0, attempt-1))
+}
+
 func (d *Dispatcher) processPersistedJob(pj db.DeliveryJob) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -222,14 +231,7 @@ func (d *Dispatcher) processPersistedJob(pj db.DeliveryJob) {
 	}
 
 	if pj.Attempts < pj.MaxAttempts {
-		backoffMs := d.cfg.RetryBackoffMs
-		if backoffMs <= 0 {
-			backoffMs = 500
-		}
-		delay := time.Duration(backoffMs*(1<<(pj.Attempts-1))) * time.Millisecond
-		if delay > 2*time.Minute {
-			delay = 2 * time.Minute
-		}
+		delay := retryDelay(d.policies.Snapshot().RetryBackoffMs, pj.Attempts)
 		_ = d.store.RescheduleJob(ctx, pj.ID, time.Now().UTC().Add(delay), res.Detail)
 		return
 	}

@@ -14,6 +14,8 @@ import (
 )
 
 type Config struct {
+	// Brand, CORS, Auth, Retention, OneBot and Channels are legacy inputs
+	// imported once per database by Store.Seed, not live configuration.
 	Brand     BrandConfig         `yaml:"brand" json:"brand"`
 	Server    ServerConfig        `yaml:"server" json:"server"`
 	Database  DatabaseConfig      `yaml:"database" json:"database"`
@@ -93,14 +95,16 @@ type RetentionConfig struct {
 }
 
 type ServerConfig struct {
-	Listen              string   `yaml:"listen" json:"listen"`
-	ShareWebhookOnAdmin bool     `yaml:"share_webhook_on_admin" json:"share_webhook_on_admin"`
-	WebhookPorts        []string `yaml:"webhook_ports" json:"webhook_ports"`
-	WebDir              string   `yaml:"web_dir" json:"web_dir"`
-	WebProxy            string   `yaml:"web_proxy" json:"web_proxy"`
-	ReadTimeoutSec      int      `yaml:"read_timeout_sec" json:"read_timeout_sec"`
-	WriteTimeoutSec     int      `yaml:"write_timeout_sec" json:"write_timeout_sec"`
-	MaxBodyBytes        int64    `yaml:"max_body_bytes" json:"max_body_bytes"`
+	Listen                   string   `yaml:"listen" json:"listen"`
+	ShareWebhookOnAdmin      bool     `yaml:"share_webhook_on_admin" json:"share_webhook_on_admin"`
+	ForceDisableAdminWebhook bool     `yaml:"force_disable_admin_webhook" json:"force_disable_admin_webhook"`
+	ShareWebhookCLI          bool     `yaml:"-" json:"-"`
+	WebhookPorts             []string `yaml:"webhook_ports" json:"webhook_ports"`
+	WebDir                   string   `yaml:"web_dir" json:"web_dir"`
+	WebProxy                 string   `yaml:"web_proxy" json:"web_proxy"`
+	ReadTimeoutSec           int      `yaml:"read_timeout_sec" json:"read_timeout_sec"`
+	WriteTimeoutSec          int      `yaml:"write_timeout_sec" json:"write_timeout_sec"`
+	MaxBodyBytes             int64    `yaml:"max_body_bytes" json:"max_body_bytes"`
 }
 
 type DatabaseConfig struct {
@@ -131,10 +135,11 @@ type CORSConfig struct {
 
 type WorkerConfig struct {
 	Concurrency     int `yaml:"concurrency" json:"concurrency"`
-	QueueSize       int `yaml:"queue_size" json:"queue_size"`
+	OneBotTimeoutMs int `yaml:"onebot_timeout_ms" json:"onebot_timeout_ms"`
+
+	// Legacy one-time import fields. The durable queue has no in-memory queue_size.
 	DeliveryRetries int `yaml:"delivery_retries" json:"delivery_retries"`
 	RetryBackoffMs  int `yaml:"retry_backoff_ms" json:"retry_backoff_ms"`
-	OneBotTimeoutMs int `yaml:"onebot_timeout_ms" json:"onebot_timeout_ms"`
 }
 
 type OneBotSeedConfig struct {
@@ -207,7 +212,6 @@ func Default() *Config {
 		},
 		Worker: WorkerConfig{
 			Concurrency:     16,
-			QueueSize:       1024,
 			DeliveryRetries: 2,
 			RetryBackoffMs:  500,
 			OneBotTimeoutMs: 15000,
@@ -319,6 +323,7 @@ func Load(args []string) (*Config, string, error) {
 			return nil, "", fmt.Errorf("invalid --share-webhook %q: %w", *shareWebhook, err)
 		}
 		cfg.Server.ShareWebhookOnAdmin = b
+		cfg.Server.ShareWebhookCLI = true
 	}
 	if *webhookPorts != "" {
 		cfg.Server.WebhookPorts = splitCSV(*webhookPorts)
@@ -384,9 +389,6 @@ func (c *Config) Normalize() {
 	if c.Worker.Concurrency <= 0 {
 		c.Worker.Concurrency = 16
 	}
-	if c.Worker.QueueSize <= 0 {
-		c.Worker.QueueSize = 1024
-	}
 	if c.Worker.DeliveryRetries < 0 {
 		c.Worker.DeliveryRetries = 0
 	}
@@ -436,6 +438,9 @@ func (c *Config) Normalize() {
 }
 
 func (c *Config) Validate() error {
+	if c.Server.ShareWebhookCLI && c.Server.ShareWebhookOnAdmin && c.Server.ForceDisableAdminWebhook {
+		return errors.New("--share-webhook=true conflicts with server.force_disable_admin_webhook")
+	}
 	switch c.Database.Driver {
 	case "sqlite", "mysql", "postgres":
 	default:

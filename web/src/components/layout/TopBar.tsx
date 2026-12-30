@@ -29,7 +29,7 @@ import {
 } from '@/components/ui/command'
 import { LanguageToggle } from '@/components/language-toggle'
 import { ThemeToggle } from '@/components/theme-toggle'
-import { NAV_GROUPS, resolveRouteSubTitle, resolveRouteTitle } from '@/config'
+import { NAV_GROUPS, resolveRouteSubTitle, resolveRouteTitle, workspaceRoute } from '@/config'
 import { useAppSettings } from '@/context/app-settings'
 import { useAuth } from '@/context/auth'
 import { useI18n } from '@/i18n'
@@ -177,7 +177,7 @@ export function TopBar() {
                     <CommandItem
                       key={ws.id}
                       value={`${ws.name} ${ws.description}`}
-                      onSelect={() => go(`/routes?workspace=${ws.id}`)}
+                      onSelect={() => go(workspaceRoute(ws.id))}
                     >
                       {ws.name}
                     </CommandItem>

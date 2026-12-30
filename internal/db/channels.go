@@ -70,6 +70,10 @@ func (s *Store) GetNotificationChannel(ctx context.Context, id string) (*Notific
 }
 
 func (s *Store) CreateNotificationChannel(ctx context.Context, c *NotificationChannel) error {
+	return s.insertNotificationChannel(ctx, c, s.Exec)
+}
+
+func (s *Store) insertNotificationChannel(ctx context.Context, c *NotificationChannel, insert insertFunc) error {
 	if strings.TrimSpace(c.ID) == "" {
 		c.ID = newID("ch")
 	}
@@ -89,7 +93,7 @@ func (s *Store) CreateNotificationChannel(ctx context.Context, c *NotificationCh
 		return err
 	}
 	now := NowUTC()
-	_, err = s.Exec(ctx, `INSERT INTO yn_notification_channels
+	_, err = insert(ctx, `INSERT INTO yn_notification_channels
 		(id, name, kind, enabled, webhook_url, secret, extra_json, workspace_id, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, strings.TrimSpace(c.Name), strings.TrimSpace(c.Kind), FlexBool(c.Enabled), encURL, encSec, c.ExtraJSON, c.WorkspaceID, now, now)

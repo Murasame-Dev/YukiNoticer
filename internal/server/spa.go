@@ -115,7 +115,8 @@ func serveEmbeddedSPA(w http.ResponseWriter, r *http.Request, fsys fs.FS) {
 					if ct := mime.TypeByExtension(path.Ext(clean)); ct != "" {
 						w.Header().Set("Content-Type", ct)
 					}
-					http.ServeContent(w, r, clean, info.ModTime(), bytes.NewReader(data))
+					// The reproducible archive has no meaningful file timestamps.
+					http.ServeContent(w, r, clean, time.Time{}, bytes.NewReader(data))
 					return
 				}
 			} else {
@@ -124,6 +125,10 @@ func serveEmbeddedSPA(w http.ResponseWriter, r *http.Request, fsys fs.FS) {
 		}
 	}
 
+	if strings.HasPrefix(clean, "assets/") {
+		http.NotFound(w, r)
+		return
+	}
 	indexBytes, err := fs.ReadFile(fsys, "index.html")
 	if err != nil {
 		writeDevPlaceholder(w)
@@ -135,7 +140,9 @@ func serveEmbeddedSPA(w http.ResponseWriter, r *http.Request, fsys fs.FS) {
 }
 
 func setStaticCacheHeader(w http.ResponseWriter, urlPath string) {
-	if strings.HasPrefix(urlPath, "/assets/") {
+	if urlPath == "/index.html" {
+		w.Header().Set("Cache-Control", "no-cache")
+	} else if strings.HasPrefix(urlPath, "/assets/") {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {
 		w.Header().Set("Cache-Control", "public, max-age=3600")
@@ -153,7 +160,7 @@ func writeDevPlaceholder(w http.ResponseWriter) {
 <body>
 <h1>YukiNoticer API Running</h1>
 <p>WebUI bundle is not built or embedded yet.</p>
-<p>Run <code>pnpm --dir web run build</code> (or <code>scripts\start.bat</code>) to integrate WebUI, or run <code>scripts\dev.bat</code> for hot-reload dev mode.</p>
+<p>Use <code>go run .</code> with the bundled WebUI, or specify <code>--web-dir</code> or <code>--web-proxy</code>.</p>
 </body>
 </html>`))
 }

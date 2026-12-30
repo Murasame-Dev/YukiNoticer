@@ -256,6 +256,28 @@ export const NAV_GROUPS: NavGroupConfig[] = [
   },
 ]
 
+// A workspace always opens its routes. On other pages, workspace is just a filter.
+export function workspaceRoute(id: string): string {
+  return `/routes?workspace=${encodeURIComponent(id)}`
+}
+
+export function activeWorkspaceId(pathname: string, search: string): string | null {
+  if (pathname !== '/routes') return null
+  const id = new URLSearchParams(search).get('workspace')
+  return id && id !== 'all' ? id : null
+}
+
+export function isNavItemActive(
+  item: NavItemConfig,
+  pathname: string,
+  currentWorkspaceId: string | null,
+): boolean {
+  if (item.to === '/routes' && currentWorkspaceId) return false
+  return item.end
+    ? pathname === item.to
+    : pathname === item.to || pathname.startsWith(`${item.to}/`)
+}
+
 export function resolveRouteTitle(
   pathname: string,
   search = '',

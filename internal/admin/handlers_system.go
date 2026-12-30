@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -336,9 +337,6 @@ func (a *API) resolveSiteLogoURL(ctx context.Context) string {
 	if raw, err := a.store.GetSystemConfig(ctx, "site_logo_url"); err == nil && strings.TrimSpace(raw) != "" {
 		return strings.TrimSpace(raw)
 	}
-	if strings.TrimSpace(a.cfg.Brand.LogoURL) != "" {
-		return strings.TrimSpace(a.cfg.Brand.LogoURL)
-	}
 	return "/brand-logo.svg"
 }
 
@@ -346,10 +344,7 @@ func (a *API) handleGetPublicSite(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	siteName, _ := a.store.GetSystemConfig(ctx, "site_name")
 	if strings.TrimSpace(siteName) == "" {
-		siteName = strings.TrimSpace(a.cfg.Brand.SiteName)
-	}
-	if siteName == "" {
-		siteName = "YukiNoticer"
+		siteName = config.Default().Brand.SiteName
 	}
 	toastPos, _ := a.store.GetSystemConfig(ctx, "site_toast_position")
 	if strings.TrimSpace(toastPos) == "" {
@@ -384,28 +379,29 @@ func (a *API) handleUpdateSiteSettings(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "Invalid JSON body")
 		return
 	}
+	updates := make(map[string]string)
 	if body.SiteName != nil {
 		name := strings.TrimSpace(*body.SiteName)
 		if name == "" {
-			name = "YukiNoticer"
+			name = config.Default().Brand.SiteName
 		}
-		_ = a.store.SetSystemConfig(ctx, "site_name", name)
+		updates["site_name"] = name
 	}
 	if body.LogoURL != nil {
-		_ = a.store.SetSystemConfig(ctx, "site_logo_url", strings.TrimSpace(*body.LogoURL))
+		updates["site_logo_url"] = strings.TrimSpace(*body.LogoURL)
 	}
 	if body.AllowRegistration != nil {
-		val := "false"
-		if *body.AllowRegistration {
-			val = "true"
-		}
-		_ = a.store.SetSystemConfig(ctx, "site_allow_registration", val)
+		updates["site_allow_registration"] = strconv.FormatBool(*body.AllowRegistration)
 	}
 	if body.ToastPosition != nil && strings.TrimSpace(*body.ToastPosition) != "" {
-		_ = a.store.SetSystemConfig(ctx, "site_toast_position", strings.TrimSpace(*body.ToastPosition))
+		updates["site_toast_position"] = strings.TrimSpace(*body.ToastPosition)
 	}
 	if body.Locale != nil && (*body.Locale == "zh-CN" || *body.Locale == "en-US") {
-		_ = a.store.SetSystemConfig(ctx, "site_locale", *body.Locale)
+		updates["site_locale"] = *body.Locale
+	}
+	if err := a.store.SetSystemConfigs(ctx, updates); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	a.handleGetPublicSite(w, r)
 }
@@ -448,9 +444,19 @@ func (a *API) handleUpdateWallpapers(w http.ResponseWriter, r *http.Request) {
 	if meta.BlurStrength < 0 || meta.BlurStrength > 48 {
 		meta.BlurStrength = 24
 	}
-	raw, _ := json.Marshal(meta)
-	_ = a.store.SetSystemConfig(ctx, wallpapersMetaKey, string(raw))
+	if err := a.saveWallpaperMeta(ctx, meta); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, a.buildAuthWallpapersConfig(r))
+}
+
+func (a *API) saveWallpaperMeta(ctx context.Context, meta wallpaperMeta) error {
+	raw, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	return a.store.SetSystemConfig(ctx, wallpapersMetaKey, string(raw))
 }
 
 func (a *API) handleUploadWallpaper(w http.ResponseWriter, r *http.Request) {
@@ -491,7 +497,11 @@ func (a *API) handleUploadWallpaper(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	_ = out.Close()
+	if err := out.Close(); err != nil {
+		_ = os.Remove(dstPath)
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 
 	label := strings.TrimSuffix(header.Filename, filepath.Ext(header.Filename))
 	if strings.TrimSpace(label) == "" {
@@ -505,6 +515,7 @@ func (a *API) handleUploadWallpaper(w http.ResponseWriter, r *http.Request) {
 		Filename: &fn,
 	}
 	if err := a.store.AddWallpaper(r.Context(), wp); err != nil {
+		_ = os.Remove(dstPath)
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -517,9 +528,10 @@ func (a *API) handleResetWallpapers(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	meta := defaultWallpaperMeta()
-	raw, _ := json.Marshal(meta)
-	_ = a.store.SetSystemConfig(ctx, wallpapersMetaKey, string(raw))
+	if err := a.saveWallpaperMeta(ctx, defaultWallpaperMeta()); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, a.buildAuthWallpapersConfig(r))
 }
 
@@ -575,16 +587,27 @@ func (a *API) handleUploadBrandLogo(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	_ = out.Close()
+	if err := out.Close(); err != nil {
+		_ = os.Remove(dstPath)
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 
 	logoURL := "/api/assets/brand/" + filename
-	_ = a.store.SetSystemConfig(r.Context(), "site_logo_url", logoURL)
+	if err := a.store.SetSystemConfig(r.Context(), "site_logo_url", logoURL); err != nil {
+		_ = os.Remove(dstPath)
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusCreated, map[string]string{"logoUrl": logoURL})
 }
 
 func (a *API) handleResetBrandLogo(w http.ResponseWriter, r *http.Request) {
-	_ = a.store.SetSystemConfig(r.Context(), "site_logo_url", "")
-	writeJSON(w, http.StatusOK, map[string]string{"logoUrl": "/brand-logo.svg"})
+	if err := a.store.SetSystemConfig(r.Context(), "site_logo_url", ""); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"logoUrl": a.resolveSiteLogoURL(r.Context())})
 }
 
 func (a *API) handleServeBrandAsset(w http.ResponseWriter, r *http.Request) {
@@ -601,85 +624,7 @@ func (a *API) handleServeBrandAsset(w http.ResponseWriter, r *http.Request) {
 	http.ServeFile(w, r, full)
 }
 
-// System settings & CORS
-func (a *API) handleGetSystemSettings(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	fontEN, _ := a.store.GetSystemConfig(ctx, "font_en")
-	fontZH, _ := a.store.GetSystemConfig(ctx, "font_zh")
-	trustedProxies, _ := a.store.GetSystemConfig(ctx, "trusted_proxies")
-	retDays := a.cfg.Retention.LogRetentionDays
-	if raw, err := a.store.GetSystemConfig(ctx, "log_retention_days"); err == nil && strings.TrimSpace(raw) != "" {
-		if n, err := fmt.Sscanf(strings.TrimSpace(raw), "%d", &retDays); n == 0 || err != nil {
-			retDays = a.cfg.Retention.LogRetentionDays
-		}
-	}
-	maxRows := a.cfg.Retention.LogMaxRows
-	if raw, err := a.store.GetSystemConfig(ctx, "log_max_rows"); err == nil && strings.TrimSpace(raw) != "" {
-		if n, err := fmt.Sscanf(strings.TrimSpace(raw), "%d", &maxRows); n == 0 || err != nil {
-			maxRows = a.cfg.Retention.LogMaxRows
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"secure_mode":              a.store.GetSystemBool(ctx, "secure_mode", false),
-		"nginx_mode":               a.store.GetSystemBool(ctx, "nginx_mode", false),
-		"font_en":                  fontEN,
-		"font_zh":                  fontZH,
-		"trusted_proxies":          trustedProxies,
-		"log_retention_days":       retDays,
-		"log_max_rows":             maxRows,
-		"db_driver":                a.cfg.Database.Driver,
-		"encryption_enabled":       a.store.EncryptionEnabled(),
-		"metrics_token_configured": strings.TrimSpace(a.cfg.Security.MetricsToken) != "",
-	})
-}
-
-func (a *API) handleUpdateSystemSettings(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	var body struct {
-		SecureMode       *bool   `json:"secure_mode"`
-		NginxMode        *bool   `json:"nginx_mode"`
-		FontEN           *string `json:"font_en"`
-		FontZH           *string `json:"font_zh"`
-		TrustedProxies   *string `json:"trusted_proxies"`
-		LogRetentionDays *int    `json:"log_retention_days"`
-		LogMaxRows       *int    `json:"log_max_rows"`
-	}
-	if err := readJSON(r, &body); err != nil {
-		writeErr(w, http.StatusBadRequest, "Invalid JSON body")
-		return
-	}
-	if body.SecureMode != nil {
-		v := "false"
-		if *body.SecureMode {
-			v = "true"
-		}
-		_ = a.store.SetSystemConfig(ctx, "secure_mode", v)
-	}
-	if body.NginxMode != nil {
-		v := "false"
-		if *body.NginxMode {
-			v = "true"
-		}
-		_ = a.store.SetSystemConfig(ctx, "nginx_mode", v)
-	}
-	if body.FontEN != nil {
-		_ = a.store.SetSystemConfig(ctx, "font_en", strings.TrimSpace(*body.FontEN))
-	}
-	if body.FontZH != nil {
-		_ = a.store.SetSystemConfig(ctx, "font_zh", strings.TrimSpace(*body.FontZH))
-	}
-	if body.TrustedProxies != nil {
-		_ = a.store.SetSystemConfig(ctx, "trusted_proxies", strings.TrimSpace(*body.TrustedProxies))
-	}
-	if body.LogRetentionDays != nil && *body.LogRetentionDays >= 0 {
-		_ = a.store.SetSystemConfig(ctx, "log_retention_days", fmt.Sprintf("%d", *body.LogRetentionDays))
-	}
-	if body.LogMaxRows != nil && *body.LogMaxRows >= 0 {
-		_ = a.store.SetSystemConfig(ctx, "log_max_rows", fmt.Sprintf("%d", *body.LogMaxRows))
-	}
-	a.handleGetSystemSettings(w, r)
-}
-
+// Font settings
 func (a *API) handleListFonts(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.cards.ListFonts())
 }
@@ -725,6 +670,17 @@ func (a *API) handleUploadFont(w http.ResponseWriter, r *http.Request) {
 func (a *API) handleDeleteFont(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	name := r.PathValue("name")
+	updates := make(map[string]string)
+	for _, key := range []string{"font_en", "font_zh"} {
+		current, err := a.store.GetSystemConfig(ctx, key)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if current == name {
+			updates[key] = ""
+		}
+	}
 	if err := a.cards.DeleteFont(name); err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			writeErr(w, http.StatusNotFound, "Font file not found")
@@ -733,11 +689,9 @@ func (a *API) handleDeleteFont(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if curEN, err := a.store.GetSystemConfig(ctx, "font_en"); err == nil && curEN == name {
-		_ = a.store.SetSystemConfig(ctx, "font_en", "")
-	}
-	if curZH, err := a.store.GetSystemConfig(ctx, "font_zh"); err == nil && curZH == name {
-		_ = a.store.SetSystemConfig(ctx, "font_zh", "")
+	if err := a.store.SetSystemConfigs(ctx, updates); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":    true,
@@ -814,13 +768,20 @@ func (a *API) handleUpdateCORSSettings(w http.ResponseWriter, r *http.Request) {
 
 // Listeners (shared + webhook-only extra ports)
 func (a *API) handleListListeners(w http.ResponseWriter, r *http.Request) {
+	share, source := a.srvMgr.ShareWebhookStatus()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"share_webhook_on_admin": a.srvMgr.ShareWebhookOnAdmin(),
+		"share_webhook_on_admin": share,
+		"share_webhook_source":   source,
+		"share_webhook_locked":   a.srvMgr.ShareWebhookLocked(),
 		"listeners":              a.srvMgr.ListListeners(),
 	})
 }
 
 func (a *API) handleUpdatePrimaryListener(w http.ResponseWriter, r *http.Request) {
+	if a.srvMgr.ShareWebhookLocked() {
+		writeErr(w, http.StatusConflict, "Webhook sharing is locked by deployment settings")
+		return
+	}
 	var body struct {
 		ShareWebhookOnAdmin bool `json:"share_webhook_on_admin"`
 	}
@@ -876,13 +837,21 @@ func (a *API) handleDeleteListener(w http.ResponseWriter, r *http.Request) {
 }
 
 // LoadStoredCORS restores CORS policy persisted in DB into live CORSManager on startup.
-func LoadStoredCORS(ctx context.Context, store *db.Store, corsMgr *middleware.CORSManager) {
-	raw, err := store.GetSystemConfig(ctx, corsConfigKey)
-	if err != nil || strings.TrimSpace(raw) == "" {
-		return
+func LoadStoredCORS(ctx context.Context, store *db.Store, corsMgr *middleware.CORSManager) error {
+	raw, exists, err := store.LookupSystemConfig(ctx, corsConfigKey)
+	if err != nil {
+		return fmt.Errorf("load CORS settings: %w", err)
 	}
-	var cfg config.CORSConfig
-	if err := json.Unmarshal([]byte(raw), &cfg); err == nil {
-		corsMgr.Update(cfg)
+	if !exists {
+		return nil
 	}
+	var cfg *config.CORSConfig
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return fmt.Errorf("decode CORS settings: %w", err)
+	}
+	if cfg == nil {
+		return errors.New("stored CORS settings must be an object")
+	}
+	corsMgr.Update(*cfg)
+	return nil
 }

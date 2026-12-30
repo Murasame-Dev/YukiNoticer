@@ -14,18 +14,20 @@ import (
 	"yukinoticer/internal/onebot"
 	"yukinoticer/internal/renderer"
 	"yukinoticer/internal/server"
+	"yukinoticer/internal/settings"
 	"yukinoticer/internal/webhook"
 )
 
 type API struct {
-	cfg        *config.Config
-	store      *db.Store
-	auth       *middleware.Authenticator
-	cors       *middleware.CORSManager
-	onebot     *onebot.Manager
-	notifier   *notifier.Registry
-	metrics    *metrics.Collector
-	cards      *renderer.CardRenderer
+	settings    *settings.Manager
+	cfg         *config.Config
+	store       *db.Store
+	auth        *middleware.Authenticator
+	cors        *middleware.CORSManager
+	onebot      *onebot.Manager
+	notifier    *notifier.Registry
+	metrics     *metrics.Collector
+	cards       *renderer.CardRenderer
 	dispatcher  *webhook.Dispatcher
 	srvMgr      *server.Manager
 	ceremonies  *ceremonyStore
@@ -44,8 +46,10 @@ func NewAPI(
 	cards *renderer.CardRenderer,
 	disp *webhook.Dispatcher,
 	srvMgr *server.Manager,
+	policies *settings.Manager,
 ) *API {
 	return &API{
+		settings:    policies,
 		cfg:         cfg,
 		store:       store,
 		auth:        auth,

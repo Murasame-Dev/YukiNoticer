@@ -100,6 +100,20 @@ channels:
 	}
 }
 
+func TestShareWebhookCLIAndForceDisable(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(file, []byte("server:\n  force_disable_admin_webhook: true\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Load([]string{"--config", file, "--share-webhook=true"}); err == nil {
+		t.Fatal("expected conflicting deployment settings")
+	}
+	cfg, _, err := Load([]string{"--config", file, "--share-webhook=false"})
+	if err != nil || !cfg.Server.ShareWebhookCLI || cfg.Server.ShareWebhookOnAdmin {
+		t.Fatalf("CLI flag was not applied: %v", err)
+	}
+}
+
 func TestWriteDefaultConfigNoOverwrite(t *testing.T) {
 	tmp := t.TempDir()
 	target := filepath.Join(tmp, "config.yaml")

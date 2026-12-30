@@ -6,7 +6,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { NavLink, useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import {
   FolderIcon,
   LayoutGridIcon,
@@ -39,25 +39,12 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { BrandLogo } from '@/components/common/BrandLogo'
 import { ChangePasswordSheet, SecurityAccountSheet, SidebarUserMenu } from '@/components/layout/SidebarUserMenu'
-import { APP_CONFIG, NAV_GROUPS, type NavItemConfig } from '@/config'
+import { activeWorkspaceId, APP_CONFIG, isNavItemActive, NAV_GROUPS, workspaceRoute } from '@/config'
 import { useAppSettings } from '@/context/app-settings'
 import { useAuth } from '@/context/auth'
 import { useI18n } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { useTransitionNavigate } from '@/lib/view-transition'
-
-function isNavItemActive(
-  item: NavItemConfig,
-  pathname: string,
-  currentWorkspaceId: string | null,
-): boolean {
-  if ((item.to === '/routes' || item.to === '/channels') && currentWorkspaceId) {
-    return false
-  }
-  return item.end
-    ? pathname === item.to
-    : pathname === item.to || pathname.startsWith(`${item.to}/`)
-}
 
 type DragTarget =
   | { type: 'tab'; index: number }
@@ -158,7 +145,7 @@ export function MobileBottomNav() {
   }, [])
 
   const isAdmin = user?.role === 'admin' || user?.role === 'root'
-  const currentWorkspaceId = new URLSearchParams(location.search).get('workspace')
+  const currentWorkspaceId = activeWorkspaceId(location.pathname, location.search)
   const maxSlots = isWideMobile
     ? APP_CONFIG.mobileNav.maxVisibleWide
     : APP_CONFIG.mobileNav.maxVisibleCompact
@@ -668,7 +655,7 @@ export function MobileBottomNav() {
       setCreateOpen(false)
       setMenuOpen(false)
       setForm({ name: '', description: '', isDefault: false })
-      transitionNavigate(`/routes?workspace=${created.id}`)
+      transitionNavigate(workspaceRoute(created.id))
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('common.saveFailed'))
     }
@@ -855,14 +842,14 @@ export function MobileBottomNav() {
                             isActive={active}
                             className="transition-colors duration-150"
                           >
-                            <NavLink
+                            <Link
                               to={item.to}
-                              end={item.end}
+                              aria-current={active ? 'page' : undefined}
                               onClick={(e) => handleNavClick(e, item.to)}
                             >
                               <item.icon />
                               <span>{t(item.labelKey)}</span>
-                            </NavLink>
+                            </Link>
                           </SidebarMenuButton>
                         </SidebarMenuItem>
                       )
@@ -885,13 +872,8 @@ export function MobileBottomNav() {
                 <SidebarGroupContent>
                   <SidebarMenu>
                     {workspaces.map((ws) => {
-                      const to =
-                        location.pathname === '/channels'
-                          ? `/channels?workspace=${ws.id}`
-                          : `/routes?workspace=${ws.id}`
-                      const active =
-                        (location.pathname === '/routes' || location.pathname === '/channels') &&
-                        currentWorkspaceId === ws.id
+                      const to = workspaceRoute(ws.id)
+                      const active = currentWorkspaceId === ws.id
                       return (
                         <SidebarMenuItem key={ws.id}>
                           <SidebarMenuButton
@@ -899,10 +881,14 @@ export function MobileBottomNav() {
                             isActive={active}
                             className="transition-colors duration-150"
                           >
-                            <NavLink to={to} onClick={(e) => handleNavClick(e, to)}>
+                            <Link
+                              to={to}
+                              aria-current={active ? 'page' : undefined}
+                              onClick={(e) => handleNavClick(e, to)}
+                            >
                               <FolderIcon />
                               <span>{ws.name}</span>
-                            </NavLink>
+                            </Link>
                           </SidebarMenuButton>
                           <SidebarMenuBadge className="tabular-nums text-muted-foreground">
                             {ws.item_count ?? ws.itemCount ?? 0}

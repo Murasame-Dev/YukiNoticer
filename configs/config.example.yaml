@@ -1,15 +1,14 @@
-brand:
-  site_name: "YukiNoticer"
-  # Leave empty to use built-in /brand-logo.svg, or set a custom URL / uploaded path
-  logo_url: ""
+# YukiNoticer deployment settings. Restart the service to apply changes.
+# Manage site, sign-in, CORS, notification channels, delivery and retention in WebUI.
+# Upgrading? Start ONCE with the old YAML first. See README for migration details.
 
 server:
   listen: "0.0.0.0:8080"
+  # Default only. WebUI can override it unless locked by CLI or force_disable_admin_webhook.
   share_webhook_on_admin: true
-  webhook_ports: []
-  # Example isolated webhook-only ports:
-  # webhook_ports:
-  #   - "0.0.0.0:8081"
+  force_disable_admin_webhook: false
+  # Fixed webhook-only addresses (read-only in WebUI).
+  webhook_ports: [] # e.g. ["0.0.0.0:8081"]
   # Leave web_dir empty to serve the embedded WebUI directly from the binary.
   web_dir: ""
   # Optional dev proxy (e.g. "http://127.0.0.1:5173") when using Vite HMR through the Go port:
@@ -28,6 +27,7 @@ database:
   # PostgreSQL example:
   # driver: "postgres"
   # dsn: "postgres://user:pass@127.0.0.1:5432/yukinoticer?sslmode=disable"
+  # Pool sizes only apply to MySQL/PostgreSQL. SQLite always uses 1/1.
   max_open_conns: 20
   max_idle_conns: 5
 
@@ -36,37 +36,10 @@ storage:
   fonts_dir: "./fonts"
   uploads_dir: "./data/uploads"
 
-cors:
-  enabled: true
-  apply_to_admin: true
-  apply_to_webhook: true
-  strict_origin_check: false
-  allowed_origins:
-    - "http://localhost:5173"
-    - "http://127.0.0.1:5173"
-  allowed_methods:
-    - "GET"
-    - "POST"
-    - "PUT"
-    - "PATCH"
-    - "DELETE"
-    - "OPTIONS"
-  allowed_headers:
-    - "Content-Type"
-    - "Authorization"
-    - "Token"
-    - "X-Webhook-Token"
-    - "X-Signature"
-    - "X-Webhook-Signature"
-  expose_headers: []
-  allow_credentials: true
-  max_age_sec: 600
-
 worker:
+  # SQLite reduces values above 8 to 4 polling workers.
   concurrency: 16
-  queue_size: 1024
-  delivery_retries: 2
-  retry_backoff_ms: 500
+  # Default timeout for OneBot and external HTTP notifications.
   onebot_timeout_ms: 15000
 
 security:
@@ -74,123 +47,3 @@ security:
   master_key: ""
   # Optional bearer token for GET /metrics
   metrics_token: ""
-
-auth:
-  passkey:
-    enabled: true
-    rp_display_name: "YukiNoticer"
-    # Leave rp_id / rp_origins empty to derive from incoming request host/origin (recommended for localhost & single-host deployments).
-    # For production subdomain setups, set rp_id: "example.com" and rp_origins: ["https://hooks.example.com"].
-    rp_id: ""
-    rp_origins: []
-    user_verification: "preferred" # preferred | required | discouraged
-  oauth:
-    # Providers seeded idempotently on startup (only inserted if ID is absent; editable in WebUI Settings -> Auth)
-    providers: []
-      # - id: "github"
-      #   name: "GitHub"
-      #   kind: "github" # github | google | oidc | custom
-      #   enabled: true
-      #   client_id: ""
-      #   client_secret: ""
-      #   redirect_url: "" # Leave empty to auto-derive <origin>/api/auth/oauth/github/callback
-      #   scopes: ["read:user", "user:email"]
-      #   allow_signup: true
-      #   auto_link_by_email: true
-      #   default_role: "user"
-      # - id: "google"
-      #   name: "Google"
-      #   kind: "google"
-      #   enabled: true
-      #   client_id: ""
-      #   client_secret: ""
-      #   scopes: ["openid", "email", "profile"]
-      #   allow_signup: true
-      #   auto_link_by_email: true
-      #   default_role: "user"
-      # - id: "oidc"
-      #   name: "SSO (OIDC)"
-      #   kind: "oidc"
-      #   enabled: true
-      #   issuer_url: "https://auth.example.com"
-      #   client_id: ""
-      #   client_secret: ""
-      #   scopes: ["openid", "profile", "email"]
-      #   username_claim: "preferred_username"
-      #   email_claim: "email"
-      #   allow_signup: true
-      #   auto_link_by_email: true
-      #   default_role: "user"
-
-retention:
-  log_retention_days: 30
-  log_max_rows: 50000
-  prune_interval_min: 360
-
-onebot:
-  connections: []
-  # Example Reverse WebSocket Server:
-  # - name: "default-ws-server"
-  #   mode: "ws_server"
-  #   enabled: true
-  #   access_token: "change-me"
-  #   is_default: true
-  # Example Forward WebSocket Client:
-  # - name: "napcat-ws-client"
-  #   mode: "ws_client"
-  #   enabled: true
-  #   endpoint: "ws://127.0.0.1:3001"
-  #   access_token: "change-me"
-  #   reconnect_interval: 5
-  # Example HTTP API + HTTP Post Event Receiver:
-  # - name: "napcat-http"
-  #   mode: "http_post"
-  #   enabled: true
-  #   endpoint: "http://127.0.0.1:3000"
-  #   access_token: "change-me"
-  #   secret: "hmac-sha1-secret"
-  #   workspace_id: "default"
-
-# External notification channels seeded idempotently on startup (only inserted if ID is absent)
-channels: []
-  # Example Feishu interactive card channel:
-  # - id: "feishu-ops"
-  #   name: "Ops Feishu"
-  #   kind: "feishu"
-  #   enabled: true
-  #   webhook_url: "https://open.feishu.cn/open-apis/bot/v2/hook/your-hook-id"
-  #   secret: ""
-  #   workspace_id: "default"
-  #   extra:
-  #     msg_type: "interactive" # text | interactive | post
-  #     card_color: "blue"
-  #     at_all: false
-  # Example Telegram channel (leave webhook_url empty for https://api.telegram.org):
-  # - id: "tg-alerts"
-  #   name: "Telegram Alerts"
-  #   kind: "telegram"
-  #   enabled: true
-  #   webhook_url: ""
-  #   secret: "123456:ABC-DEF"
-  #   workspace_id: "default"
-  #   extra:
-  #     chat_id: "-1001234567890"
-  #     parse_mode: "HTML" # "" | HTML | Markdown | MarkdownV2
-  #     message_thread_id: 0
-  #     disable_notification: false
-  #     disable_web_page_preview: true
-  # Example Generic Webhook channel:
-  # - id: "generic-hook"
-  #   name: "Custom Webhook"
-  #   kind: "generic"
-  #   enabled: true
-  #   webhook_url: "https://example.com/hook"
-  #   secret: "hmac-sha256-secret"
-  #   workspace_id: "default"
-  #   extra:
-  #     method: "POST" # POST | PUT | PATCH
-  #     content_type: "application/json"
-  #     signature_header: "X-Yuki-Signature"
-  #     timeout_sec: 10
-  #     headers:
-  #       X-Source: "YukiNoticer"

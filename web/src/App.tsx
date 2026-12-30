@@ -6,7 +6,7 @@ import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { Spinner } from '@/components/ui/spinner'
 import { ThemeProvider } from '@/components/theme-provider'
-import { APP_CONFIG, NAV_GROUPS } from '@/config'
+import { activeWorkspaceId, APP_CONFIG, NAV_GROUPS } from '@/config'
 import { AppSettingsProvider, useAppSettings } from '@/context/app-settings'
 import { AuthProvider, useAuth } from '@/context/auth'
 import { TaskProgressProvider } from '@/context/task-progress'
@@ -80,7 +80,7 @@ function resolveDockIndex(
   search: string,
   dockPaths: string[],
 ): number {
-  if (pathname === '/routes' && new URLSearchParams(search).has('workspace')) {
+  if (activeWorkspaceId(pathname, search)) {
     return -1
   }
   return dockPaths.findIndex((p) =>

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -100,23 +101,49 @@ func (u *webauthnUserAdapter) WebAuthnCredentials() []webauthn.Credential {
 	return u.creds
 }
 
+// Keep other login methods available if the stored Passkey policy is unreadable.
 func (a *API) loadPasskeyConfig(ctx context.Context) config.PasskeyConfig {
-	cfg := a.cfg.Auth.Passkey
-	if raw, err := a.store.GetSystemConfig(ctx, passkeyConfigKey); err == nil && strings.TrimSpace(raw) != "" {
-		_ = json.Unmarshal([]byte(raw), &cfg)
+	cfg, err := a.readPasskeyConfig(ctx)
+	if err != nil {
+		slog.ErrorContext(ctx, "Passkey authentication disabled: failed to load policy", "err", err)
+		return config.PasskeyConfig{Enabled: false}
+	}
+	return cfg
+}
+
+func (a *API) readPasskeyConfig(ctx context.Context) (config.PasskeyConfig, error) {
+	raw, exists, err := a.store.LookupSystemConfig(ctx, passkeyConfigKey)
+	if err != nil {
+		return config.PasskeyConfig{}, err
+	}
+	defaults := config.Default().Auth.Passkey
+	if !exists {
+		return defaults, nil
+	}
+	// Never inherit enabled=true from defaults when a stored policy is incomplete.
+	var cfg *config.PasskeyConfig
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return config.PasskeyConfig{}, fmt.Errorf("decode Passkey settings: %w", err)
+	}
+	if cfg == nil {
+		return config.PasskeyConfig{}, errors.New("stored Passkey settings must be an object")
 	}
 	if strings.TrimSpace(cfg.RPDisplayName) == "" {
-		cfg.RPDisplayName = "YukiNoticer"
+		cfg.RPDisplayName = defaults.RPDisplayName
 	}
 	uv := strings.ToLower(strings.TrimSpace(cfg.UserVerification))
-	if uv != "required" && uv != "discouraged" {
-		uv = "preferred"
+	switch uv {
+	case "":
+		uv = defaults.UserVerification
+	case "preferred", "required", "discouraged":
+	default:
+		return config.PasskeyConfig{}, errors.New("invalid stored Passkey user verification policy")
 	}
 	cfg.UserVerification = uv
 	if cfg.RPOrigins == nil {
 		cfg.RPOrigins = []string{}
 	}
-	return cfg
+	return *cfg, nil
 }
 
 var errPasskeyRequiresDomain = errors.New("passkey requires a domain name")
@@ -265,7 +292,12 @@ func formatPasskeyDTO(c db.PasskeyCredential) map[string]any {
 
 // Admin settings
 func (a *API) handleGetPasskeySettings(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, a.loadPasskeyConfig(r.Context()))
+	cfg, err := a.readPasskeyConfig(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, cfg)
 }
 
 func (a *API) handleUpdatePasskeySettings(w http.ResponseWriter, r *http.Request) {
@@ -276,7 +308,7 @@ func (a *API) handleUpdatePasskeySettings(w http.ResponseWriter, r *http.Request
 	}
 	body.RPDisplayName = strings.TrimSpace(body.RPDisplayName)
 	if body.RPDisplayName == "" {
-		body.RPDisplayName = "YukiNoticer"
+		body.RPDisplayName = config.Default().Auth.Passkey.RPDisplayName
 	}
 	body.RPID = strings.TrimSpace(body.RPID)
 	if body.RPID != "" && isIPAddress(body.RPID) {
@@ -410,7 +442,10 @@ func (a *API) handlePasskeyLoginVerify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	_ = a.store.UpdatePasskeyUsage(ctx, storedCred.ID, cred.Authenticator.SignCount, cred.Flags.BackupState)
+	if err := a.store.UpdatePasskeyUsage(ctx, storedCred.ID, cred.Authenticator.SignCount, cred.Flags.BackupState); err != nil {
+		writeErr(w, http.StatusInternalServerError, "Failed to update Passkey usage")
+		return
+	}
 
 	sess, err := a.store.CreateSession(ctx, user.ID, ip, r.UserAgent(), sessionTTL)
 	if err != nil {

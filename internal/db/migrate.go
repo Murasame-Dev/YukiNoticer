@@ -3,21 +3,23 @@ package db
 import (
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"yukinoticer/internal/config"
 )
 
 type colDef struct {
-	name    string
-	sqlite  string
-	mysql   string
-	pg      string
+	name   string
+	sqlite string
+	mysql  string
+	pg     string
 }
 
 func (s *Store) autoIDType() string {
@@ -522,7 +524,86 @@ func (s *Store) Seed(ctx context.Context, cfg *config.Config) error {
 		}
 	}
 
-	// 5. Seed OneBot connections from config.yaml if absent
+	return s.migrateLegacyConfig(ctx, cfg)
+}
+
+const legacyConfigMigrationKey = "legacy_config_migration_v1"
+
+func (s *Store) migrateLegacyConfig(ctx context.Context, cfg *config.Config) error {
+	if _, done, err := s.LookupSystemConfig(ctx, legacyConfigMigrationKey); err != nil || done {
+		return err
+	}
+	if s.cache != nil {
+		s.cache.sysMu.Lock()
+		defer s.cache.sysMu.Unlock()
+		// Forget cached misses and retain any existing values that won conflicts in the DB.
+		defer clear(s.cache.sysConfig)
+	}
+	tx, err := s.SQL.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	// Claim this version in the same transaction as all imports. The marker is
+	// visible only on success; a simultaneous startup waits on its primary key.
+	k := s.quoteIdent("key")
+	query := `INSERT INTO webhook_system_config (` + k + `, value) VALUES (?, ?)`
+	if _, err := tx.ExecContext(ctx, s.Rebind(query), legacyConfigMigrationKey, "completed"); err != nil {
+		if IsUniqueViolation(err) {
+			return nil
+		}
+		return fmt.Errorf("claim legacy config migration: %w", err)
+	}
+	if err := s.importLegacyResources(ctx, tx, cfg); err != nil {
+		return err
+	}
+	cors, err := json.Marshal(cfg.CORS)
+	if err != nil {
+		return err
+	}
+	passkey, err := json.Marshal(cfg.Auth.Passkey)
+	if err != nil {
+		return err
+	}
+	backoff := cfg.Worker.RetryBackoffMs
+	if backoff <= 0 {
+		backoff = 500
+	}
+	settings := map[string]string{
+		"site_name":                    strings.TrimSpace(cfg.Brand.SiteName),
+		"site_logo_url":                strings.TrimSpace(cfg.Brand.LogoURL),
+		"cors_config":                  string(cors),
+		"auth_passkey_config":          string(passkey),
+		"log_retention_days":           strconv.Itoa(cfg.Retention.LogRetentionDays),
+		"log_max_rows":                 strconv.Itoa(cfg.Retention.LogMaxRows),
+		"prune_interval_min":           strconv.Itoa(cfg.Retention.PruneIntervalMin),
+		"succeeded_job_retention_days": "7",
+		"delivery_retries":             strconv.Itoa(cfg.Worker.DeliveryRetries),
+		"retry_backoff_ms":             strconv.Itoa(backoff),
+	}
+	insert := s.insertMissing(tx, k)
+	for key, value := range settings {
+		if _, err := insert(ctx, query, key, value); err != nil {
+			return fmt.Errorf("migrate setting %q: %w", key, err)
+		}
+	}
+	return tx.Commit()
+}
+
+// insertMissing never replaces an existing row, even if its value is empty.
+func (s *Store) insertMissing(tx *sql.Tx, key string) insertFunc {
+	suffix := ` ON CONFLICT (` + key + `) DO NOTHING`
+	if s.Dialect == DialectMySQL {
+		suffix = ` ON DUPLICATE KEY UPDATE ` + key + ` = ` + key
+	}
+	return func(ctx context.Context, query string, args ...any) (sql.Result, error) {
+		return tx.ExecContext(ctx, s.Rebind(query+suffix), args...)
+	}
+}
+
+func (s *Store) importLegacyResources(ctx context.Context, tx *sql.Tx, cfg *config.Config) error {
+	insert := s.insertMissing(tx, "id")
 	for _, seed := range cfg.OneBot.Connections {
 		if strings.TrimSpace(seed.Name) == "" || strings.TrimSpace(seed.Mode) == "" {
 			continue
@@ -531,21 +612,9 @@ func (s *Store) Seed(ctx context.Context, cfg *config.Config) error {
 		if id == "" {
 			id = "seed-" + slugifyID(seed.Name)
 		}
-		existing, err := s.GetOneBotConnection(ctx, id)
-		if err == nil && existing != nil {
-			continue
-		}
 		enabled := true
 		if seed.Enabled != nil {
 			enabled = *seed.Enabled
-		}
-		hb := seed.HeartbeatInterval
-		if hb <= 0 {
-			hb = 30
-		}
-		rc := seed.ReconnectInterval
-		if rc <= 0 {
-			rc = 5
 		}
 		conn := &OneBotConnection{
 			ID:                id,
@@ -556,17 +625,24 @@ func (s *Store) Seed(ctx context.Context, cfg *config.Config) error {
 			AccessToken:       seed.AccessToken,
 			Secret:            seed.Secret,
 			SelfID:            strings.TrimSpace(seed.SelfID),
-			HeartbeatInterval: hb,
-			ReconnectInterval: rc,
+			HeartbeatInterval: seed.HeartbeatInterval,
+			ReconnectInterval: seed.ReconnectInterval,
 			IsDefault:         seed.IsDefault,
 			WorkspaceID:       strings.TrimSpace(seed.WorkspaceID),
 		}
-		if err := s.CreateOneBotConnection(ctx, conn); err != nil && !IsUniqueViolation(err) {
+		// An imported default must never demote an existing connection.
+		if conn.IsDefault {
+			var count int
+			if err := tx.QueryRowContext(ctx, s.Rebind(`SELECT COUNT(*) FROM yn_onebot_connections WHERE is_default = ?`), FlexBool(true)).Scan(&count); err != nil {
+				return err
+			}
+			conn.IsDefault = count == 0
+		}
+		if err := s.insertOneBotConnection(ctx, conn, insert); err != nil {
 			return fmt.Errorf("seed onebot connection %q: %w", conn.Name, err)
 		}
 	}
 
-	// 6. Seed external notification channels from config.yaml if absent
 	supportedChannelKinds := map[string]bool{
 		"feishu": true, "dingtalk": true, "wecom": true,
 		"discord": true, "telegram": true, "bark": true, "generic": true,
@@ -581,50 +657,35 @@ func (s *Store) Seed(ctx context.Context, cfg *config.Config) error {
 		if id == "" {
 			id = "seed-ch-" + slugifyID(name)
 		}
-		existing, err := s.GetNotificationChannel(ctx, id)
-		if err == nil && existing != nil {
-			continue
-		}
 		enabled := true
 		if seed.Enabled != nil {
 			enabled = *seed.Enabled
 		}
 		extraJSON := "{}"
 		if len(seed.Extra) > 0 {
-			if b, err := json.Marshal(seed.Extra); err == nil {
-				extraJSON = string(b)
+			b, err := json.Marshal(seed.Extra)
+			if err != nil {
+				return fmt.Errorf("marshal channel %q: %w", name, err)
 			}
+			extraJSON = string(b)
 		} else if trimmed := strings.TrimSpace(seed.ExtraJSON); trimmed != "" {
 			extraJSON = trimmed
 		}
 		ch := &NotificationChannel{
-			ID:         id,
-			Name:       name,
-			Kind:       kind,
-			Enabled:    enabled,
+			ID:          id,
+			Name:        name,
+			Kind:        kind,
+			Enabled:     enabled,
 			WebhookURL:  strings.TrimSpace(seed.WebhookURL),
 			Secret:      strings.TrimSpace(seed.Secret),
 			ExtraJSON:   extraJSON,
 			WorkspaceID: strings.TrimSpace(seed.WorkspaceID),
 		}
-		if err := s.CreateNotificationChannel(ctx, ch); err != nil && !IsUniqueViolation(err) {
+		if err := s.insertNotificationChannel(ctx, ch, insert); err != nil {
 			return fmt.Errorf("seed notification channel %q: %w", ch.Name, err)
 		}
 	}
 
-	// 7. Seed brand defaults if explicitly configured and DB key is empty
-	if name := strings.TrimSpace(cfg.Brand.SiteName); name != "" {
-		if cur, err := s.GetSystemConfig(ctx, "site_name"); err != nil || strings.TrimSpace(cur) == "" {
-			_ = s.SetSystemConfig(ctx, "site_name", name)
-		}
-	}
-	if logo := strings.TrimSpace(cfg.Brand.LogoURL); logo != "" {
-		if cur, err := s.GetSystemConfig(ctx, "site_logo_url"); err != nil || strings.TrimSpace(cur) == "" {
-			_ = s.SetSystemConfig(ctx, "site_logo_url", logo)
-		}
-	}
-
-	// 8. Seed OAuth providers from config.yaml if absent
 	supportedOAuthKinds := map[string]bool{
 		"github": true, "google": true, "oidc": true, "custom": true,
 	}
@@ -637,9 +698,6 @@ func (s *Store) Seed(ctx context.Context, cfg *config.Config) error {
 		id := strings.TrimSpace(seed.ID)
 		if id == "" {
 			id = slugifyID(name)
-		}
-		if existing, err := s.GetOAuthProvider(ctx, id); err == nil && existing != nil {
-			continue
 		}
 		enabled := true
 		if seed.Enabled != nil {
@@ -676,7 +734,7 @@ func (s *Store) Seed(ctx context.Context, cfg *config.Config) error {
 			AutoLinkByEmail: autoLink,
 			DefaultRole:     role,
 		}
-		if err := s.CreateOAuthProvider(ctx, p); err != nil && !IsUniqueViolation(err) {
+		if err := s.insertOAuthProvider(ctx, p, insert); err != nil {
 			return fmt.Errorf("seed oauth provider %q: %w", p.Name, err)
 		}
 	}

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { NavLink, useLocation } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { FolderIcon, PlusIcon } from 'lucide-react'
 import { BrandLogo } from '@/components/common/BrandLogo'
 import { toast } from 'sonner'
@@ -33,7 +33,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { ChangePasswordSheet, SecurityAccountSheet, SidebarUserMenu } from '@/components/layout/SidebarUserMenu'
-import { NAV_GROUPS } from '@/config'
+import { activeWorkspaceId, isNavItemActive, NAV_GROUPS, workspaceRoute } from '@/config'
 import { useAppSettings } from '@/context/app-settings'
 import { useAuth } from '@/context/auth'
 import { useI18n } from '@/i18n'
@@ -52,7 +52,7 @@ export function AppSidebar() {
   const [form, setForm] = useState({ name: '', description: '', isDefault: false })
 
   const isAdmin = user?.role === 'admin' || user?.role === 'root'
-  const currentWorkspaceId = new URLSearchParams(location.search).get('workspace')
+  const currentWorkspaceId = activeWorkspaceId(location.pathname, location.search)
 
   const handleNavClick = (
     e: React.MouseEvent<HTMLAnchorElement>,
@@ -87,7 +87,7 @@ export function AppSidebar() {
       toast.success(t('sidebar.wsCreated', { name: created.name }))
       setCreateOpen(false)
       setForm({ name: '', description: '', isDefault: false })
-      transitionNavigate(`/routes?workspace=${created.id}`)
+      transitionNavigate(workspaceRoute(created.id))
     } catch (err) {
       toast.error(err instanceof Error ? err.message : t('common.saveFailed'))
     }
@@ -103,14 +103,14 @@ export function AppSidebar() {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton size="lg" asChild className="transition-colors duration-150">
-              <NavLink to="/" onClick={(e) => handleNavClick(e, '/')}>
+              <Link to="/" onClick={(e) => handleNavClick(e, '/')}>
                 <div className="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg">
                   <BrandLogo src={settings.logoUrl} alt={settings.siteName} />
                 </div>
                 <span className="truncate text-sm font-semibold transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none group-data-[collapsible=icon]:pointer-events-none group-data-[collapsible=icon]:-translate-x-1.5 group-data-[collapsible=icon]:opacity-0">
                   {settings.siteName}
                 </span>
-              </NavLink>
+              </Link>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
@@ -126,31 +126,25 @@ export function AppSidebar() {
                   .filter((item) => !item.adminOnly || isAdmin)
                   .map((item) => {
                     const label = t(item.labelKey)
-                    const active = item.end
-                      ? location.pathname === item.to
-                      : location.pathname === item.to ||
-                        location.pathname.startsWith(`${item.to}/`)
+                    const active = isNavItemActive(item, location.pathname, currentWorkspaceId)
                     return (
                       <SidebarMenuItem key={item.to}>
                         <SidebarMenuButton
                           asChild
-                          isActive={
-                            active &&
-                            !((item.to === '/routes' || item.to === '/channels') && currentWorkspaceId)
-                          }
+                          isActive={active}
                           tooltip={label}
                           className="transition-colors duration-150"
                         >
-                          <NavLink
+                          <Link
                             to={item.to}
-                            end={item.end}
+                            aria-current={active ? 'page' : undefined}
                             onClick={(e) => handleNavClick(e, item.to)}
                           >
                             <item.icon />
                             <span className="transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none group-data-[collapsible=icon]:-translate-x-1.5 group-data-[collapsible=icon]:opacity-0">
                               {label}
                             </span>
-                          </NavLink>
+                          </Link>
                         </SidebarMenuButton>
                       </SidebarMenuItem>
                     )
@@ -173,13 +167,8 @@ export function AppSidebar() {
             <SidebarGroupContent>
               <SidebarMenu>
                 {workspaces.map((ws) => {
-                  const to =
-                    location.pathname === '/channels'
-                      ? `/channels?workspace=${ws.id}`
-                      : `/routes?workspace=${ws.id}`
-                  const active =
-                    (location.pathname === '/routes' || location.pathname === '/channels') &&
-                    currentWorkspaceId === ws.id
+                  const to = workspaceRoute(ws.id)
+                  const active = currentWorkspaceId === ws.id
                   return (
                     <SidebarMenuItem key={ws.id}>
                       <SidebarMenuButton
@@ -188,12 +177,16 @@ export function AppSidebar() {
                         tooltip={`${ws.name} · ${ws.description}`}
                         className="transition-colors duration-150"
                       >
-                        <NavLink to={to} onClick={(e) => handleNavClick(e, to)}>
+                        <Link
+                          to={to}
+                          aria-current={active ? 'page' : undefined}
+                          onClick={(e) => handleNavClick(e, to)}
+                        >
                           <FolderIcon />
                           <span className="transition-[opacity,transform] duration-200 ease-out motion-reduce:transition-none group-data-[collapsible=icon]:-translate-x-1.5 group-data-[collapsible=icon]:opacity-0">
                             {ws.name}
                           </span>
-                        </NavLink>
+                        </Link>
                       </SidebarMenuButton>
                       <SidebarMenuBadge className="tabular-nums text-muted-foreground">
                         {ws.item_count ?? ws.itemCount ?? 0}

@@ -1,28 +1,32 @@
+// Package web exposes the prebuilt UI without a Node.js runtime or a local dist directory.
 package web
 
 import (
-	"embed"
+	"archive/zip"
+	"bytes"
+	_ "embed"
 	"io/fs"
 )
 
-//go:embed all:dist
-var rawDistFS embed.FS
+//go:generate go run pack.go
 
-// DistFS returns the embedded web/dist filesystem rooted at dist/.
+//go:embed ui.zip
+var bundle []byte
+
+// DistFS serves files directly from the embedded archive, without extracting to disk.
 func DistFS() fs.FS {
-	sub, err := fs.Sub(rawDistFS, "dist")
+	reader, err := zip.NewReader(bytes.NewReader(bundle), int64(len(bundle)))
 	if err != nil {
 		return nil
 	}
-	return sub
+	return reader
 }
 
-// HasBuiltUI reports whether an embedded index.html exists.
 func HasBuiltUI() bool {
-	f, err := rawDistFS.Open("dist/index.html")
-	if err != nil {
+	ui := DistFS()
+	if ui == nil {
 		return false
 	}
-	_ = f.Close()
-	return true
+	info, err := fs.Stat(ui, "index.html")
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0
 }

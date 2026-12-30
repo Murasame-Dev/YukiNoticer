@@ -56,6 +56,7 @@ type Manager struct {
 	logger  *slog.Logger
 
 	shareWebhook atomic.Bool
+	shareSource  string // protected by mu; read together with the active value
 	primarySrv   *http.Server
 	primaryLn    net.Listener
 
@@ -94,8 +95,19 @@ func NewManager(cfg *config.Config, store *db.Store, cors *middleware.CORSManage
 		extras:  make(map[string]*extraListener),
 	}
 	share := cfg.Server.ShareWebhookOnAdmin
-	if store != nil {
-		if raw, err := store.GetSystemConfig(context.Background(), ShareWebhookConfigKey); err == nil && strings.TrimSpace(raw) != "" {
+	m.shareSource = "config"
+	if cfg.Server.ForceDisableAdminWebhook {
+		share = false
+		m.shareSource = "forced"
+	} else if cfg.Server.ShareWebhookCLI {
+		m.shareSource = "cli"
+	} else if store != nil {
+		if raw, err := store.GetSystemConfig(context.Background(), ShareWebhookConfigKey); err != nil {
+			logger.Error("cannot load webhook sharing policy; disabling ingestion on admin port", "err", err)
+			share = false
+			m.shareSource = "unavailable"
+		} else if strings.TrimSpace(raw) != "" {
+			m.shareSource = "database"
 			share = strings.EqualFold(strings.TrimSpace(raw), "true") || strings.TrimSpace(raw) == "1"
 		}
 	}
@@ -107,7 +119,22 @@ func (m *Manager) ShareWebhookOnAdmin() bool {
 	return m.shareWebhook.Load()
 }
 
+func (m *Manager) ShareWebhookStatus() (enabled bool, source string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.shareWebhook.Load(), m.shareSource
+}
+
+func (m *Manager) ShareWebhookLocked() bool {
+	return m.cfg.Server.ShareWebhookCLI || m.cfg.Server.ForceDisableAdminWebhook
+}
+
 func (m *Manager) SetShareWebhookOnAdmin(ctx context.Context, share bool) error {
+	if m.ShareWebhookLocked() {
+		return errors.New("webhook sharing is locked by deployment settings")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	val := "false"
 	if share {
 		val = "true"
@@ -115,6 +142,7 @@ func (m *Manager) SetShareWebhookOnAdmin(ctx context.Context, share bool) error 
 	if err := m.store.SetSystemConfig(ctx, ShareWebhookConfigKey, val); err != nil {
 		return err
 	}
+	m.shareSource = "database"
 	m.shareWebhook.Store(share)
 	return nil
 }

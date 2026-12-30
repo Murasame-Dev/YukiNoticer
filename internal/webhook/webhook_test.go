@@ -14,7 +14,16 @@ import (
 	"yukinoticer/internal/middleware"
 	"yukinoticer/internal/onebot"
 	"yukinoticer/internal/renderer"
+	"yukinoticer/internal/settings"
 )
+
+func TestRetryDelayCap(t *testing.T) {
+	for attempt, want := range map[int]time.Duration{1: time.Second, 2: 2 * time.Second, 7: 64 * time.Second, 8: 2 * time.Minute, 1000: 2 * time.Minute} {
+		if got := retryDelay(1000, attempt); got != want {
+			t.Errorf("attempt %d: got %s, want %s", attempt, got, want)
+		}
+	}
+}
 
 func TestWebhookPipeline(t *testing.T) {
 	ctx := context.Background()
@@ -33,7 +42,11 @@ func TestWebhookPipeline(t *testing.T) {
 	ob := onebot.NewManager(store, nil, 2*time.Second)
 	defer ob.Shutdown()
 	cards := renderer.NewCardRenderer("")
-	disp := NewDispatcher(store, ob, cards, config.WorkerConfig{Concurrency: 2, QueueSize: 16}, nil)
+	policies, err := settings.New(ctx, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disp := NewDispatcher(store, ob, cards, config.WorkerConfig{Concurrency: 2}, policies, nil)
 	disp.Start()
 	defer disp.Shutdown(context.Background())
 

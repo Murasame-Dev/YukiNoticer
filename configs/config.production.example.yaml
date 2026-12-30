@@ -1,26 +1,29 @@
-# YukiNoticer Production Configuration Template
-# Copy to configs/config.yaml and replace placeholder secrets & domains before deployment.
-
-brand:
-  site_name: "YukiNoticer"
-  logo_url: "" # Empty uses built-in /brand-logo.svg; or upload via WebUI Settings -> General
+# YukiNoticer production deployment. Replace both secret placeholders before starting.
+# Manage site, sign-in, CORS, notification channels, delivery and retention in WebUI.
+# Upgrading? Start ONCE with the old YAML first. See README for migration details.
+# Configure trusted CORS origins and Passkey domains before exposing the service.
 
 server:
   listen: "0.0.0.0:8080"
-  # For strict production isolation, set share_webhook_on_admin: false and expose only webhook_ports publicly.
+  # Default only. WebUI can override it unless locked by CLI or force_disable_admin_webhook.
   share_webhook_on_admin: false
+  force_disable_admin_webhook: true
+  # Fixed webhook-only addresses (read-only in WebUI).
   webhook_ports:
     - "0.0.0.0:8081"
+  # Leave web_dir empty to serve the embedded WebUI directly from the binary.
   web_dir: ""
+  # Optional dev proxy (e.g. "http://127.0.0.1:5173") when using Vite HMR through the Go port:
   web_proxy: ""
   read_timeout_sec: 15
   write_timeout_sec: 30
-  max_body_bytes: 2097152 # 2 MiB
+  max_body_bytes: 2097152
 
 database:
   # Option 1: SQLite (single-node, pure Go WAL mode)
   driver: "sqlite"
   dsn: "./data/webhook.db"
+  # Pool sizes only apply to MySQL/PostgreSQL. SQLite always uses 1/1.
   max_open_conns: 10
   max_idle_conns: 5
   # Option 2: PostgreSQL (recommended for HA / high throughput)
@@ -39,36 +42,10 @@ storage:
   fonts_dir: "./fonts"
   uploads_dir: "./data/uploads"
 
-cors:
-  enabled: true
-  apply_to_admin: true
-  apply_to_webhook: true
-  strict_origin_check: true
-  allowed_origins:
-    - "https://notify.example.com"
-  allowed_methods:
-    - "GET"
-    - "POST"
-    - "PUT"
-    - "PATCH"
-    - "DELETE"
-    - "OPTIONS"
-  allowed_headers:
-    - "Content-Type"
-    - "Authorization"
-    - "Token"
-    - "X-Webhook-Token"
-    - "X-Signature"
-    - "X-Webhook-Signature"
-  expose_headers: []
-  allow_credentials: true
-  max_age_sec: 600
-
 worker:
+  # SQLite reduces values above 8 to 4 polling workers.
   concurrency: 16
-  queue_size: 2048
-  delivery_retries: 3
-  retry_backoff_ms: 1000
+  # Default timeout for OneBot and external HTTP notifications.
   onebot_timeout_ms: 15000
 
 security:
@@ -76,91 +53,3 @@ security:
   master_key: "<replace-with-64-hex-master-key>"
   # Generate with: openssl rand -hex 24 (Authorization: Bearer <token> for GET /metrics)
   metrics_token: "<replace-with-metrics-bearer-token>"
-
-retention:
-  log_retention_days: 30
-  log_max_rows: 100000
-  prune_interval_min: 360
-
-auth:
-  passkey:
-    enabled: true
-    rp_display_name: "YukiNoticer"
-    rp_id: "example.com"
-    rp_origins:
-      - "https://notify.example.com"
-    user_verification: "preferred"
-  oauth:
-    providers: []
-      # - id: "github"
-      #   name: "GitHub"
-      #   kind: "github"
-      #   enabled: true
-      #   client_id: "<github-client-id>"
-      #   client_secret: "<github-client-secret>"
-      #   redirect_url: "https://notify.example.com/api/auth/oauth/github/callback"
-      #   scopes: ["read:user", "user:email"]
-      #   allow_signup: false
-      #   auto_link_by_email: true
-      #   default_role: "user"
-      # - id: "sso"
-      #   name: "Enterprise SSO"
-      #   kind: "oidc"
-      #   enabled: true
-      #   issuer_url: "https://sso.example.com"
-      #   client_id: "<oidc-client-id>"
-      #   client_secret: "<oidc-client-secret>"
-      #   redirect_url: "https://notify.example.com/api/auth/oauth/sso/callback"
-      #   scopes: ["openid", "profile", "email"]
-      #   username_claim: "preferred_username"
-      #   email_claim: "email"
-      #   allow_signup: true
-      #   auto_link_by_email: true
-      #   default_role: "user"
-
-onebot:
-  connections: []
-  # - id: "ob-prod-ws"
-  #   name: "Primary Reverse WS"
-  #   mode: "ws_server"
-  #   enabled: true
-  #   access_token: "<replace-with-onebot-token>"
-  #   is_default: true
-  #   workspace_id: "prod-alerts"
-
-channels: []
-  # - id: "ch-feishu-ops"
-  #   name: "Ops Feishu Card"
-  #   kind: "feishu"
-  #   enabled: true
-  #   webhook_url: "https://open.feishu.cn/open-apis/bot/v2/hook/<hook-id>"
-  #   secret: "<feishu-sign-secret>"
-  #   workspace_id: "prod-alerts"
-  #   extra:
-  #     msg_type: "interactive"
-  #     card_color: "red"
-  #     at_all: true
-  # - id: "ch-tg-oncall"
-  #   name: "Telegram Oncall"
-  #   kind: "telegram"
-  #   enabled: true
-  #   webhook_url: ""
-  #   secret: "<bot-token>"
-  #   workspace_id: "prod-alerts"
-  #   extra:
-  #     chat_id: "-1001234567890"
-  #     parse_mode: "HTML"
-  #     disable_web_page_preview: true
-  # - id: "ch-generic-siem"
-  #   name: "SIEM Audit Webhook"
-  #   kind: "generic"
-  #   enabled: true
-  #   webhook_url: "https://siem.example.com/ingest/yukinoticer"
-  #   secret: "<hmac-sha256-secret>"
-  #   workspace_id: "security-ops"
-  #   extra:
-  #     method: "POST"
-  #     signature_header: "X-Yuki-Signature"
-  #     timeout_sec: 10
-  #     headers:
-  #       X-Source: "YukiNoticer"

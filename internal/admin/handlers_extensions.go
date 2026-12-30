@@ -111,24 +111,11 @@ func (a *API) handleReplayAuditLog(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) handlePruneLogs(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
-	days := a.cfg.Retention.LogRetentionDays
-	if raw, err := a.store.GetSystemConfig(ctx, "log_retention_days"); err == nil && strings.TrimSpace(raw) != "" {
-		if n, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && n >= 0 {
-			days = n
-		}
-	}
-	maxRows := a.cfg.Retention.LogMaxRows
-	if raw, err := a.store.GetSystemConfig(ctx, "log_max_rows"); err == nil && strings.TrimSpace(raw) != "" {
-		if n, err := strconv.Atoi(strings.TrimSpace(raw)); err == nil && n >= 0 {
-			maxRows = n
-		}
-	}
-	deletedLogs, err := a.store.PruneAuditLogs(ctx, days, maxRows)
+	deletedLogs, deletedJobs, err := a.settings.Prune(ctx)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	deletedJobs, _ := a.store.PruneOldJobs(ctx, 7)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"deleted_logs": deletedLogs,
 		"deleted_jobs": deletedJobs,

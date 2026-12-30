@@ -11,7 +11,7 @@ RUN npm install -g "pnpm@${PNPM_VERSION}"
 COPY web/package.json web/pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
-RUN pnpm run build
+RUN pnpm run build:dist
 
 FROM --platform=$BUILDPLATFORM golang:${GO_VERSION}-alpine AS go-builder
 ARG TARGETOS
@@ -25,8 +25,9 @@ RUN go mod download
 COPY cmd/ ./cmd/
 COPY configs/ ./configs/
 COPY internal/ ./internal/
-COPY web/embed.go ./web/embed.go
+COPY web/embed.go web/pack.go ./web/
 COPY --from=web-builder /src/web/dist ./web/dist
+RUN cd web && go run pack.go
 RUN CGO_ENABLED=0 GOOS="${TARGETOS}" GOARCH="${TARGETARCH}" \
     go build -trimpath \
     -ldflags="-s -w -X main.version=${VERSION} -X main.commit=${COMMIT} -X main.buildDate=${BUILD_DATE}" \

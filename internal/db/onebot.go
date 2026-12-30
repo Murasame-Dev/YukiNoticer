@@ -75,6 +75,13 @@ func (s *Store) GetOneBotConnection(ctx context.Context, id string) (*OneBotConn
 }
 
 func (s *Store) CreateOneBotConnection(ctx context.Context, c *OneBotConnection) error {
+	if c.IsDefault {
+		_, _ = s.Exec(ctx, `UPDATE yn_onebot_connections SET is_default = ?`, FlexBool(false))
+	}
+	return s.insertOneBotConnection(ctx, c, s.Exec)
+}
+
+func (s *Store) insertOneBotConnection(ctx context.Context, c *OneBotConnection, insert insertFunc) error {
 	if strings.TrimSpace(c.ID) == "" {
 		c.ID = newID("ob")
 	}
@@ -88,9 +95,6 @@ func (s *Store) CreateOneBotConnection(ctx context.Context, c *OneBotConnection)
 	if c.WorkspaceID == "" {
 		c.WorkspaceID = "default"
 	}
-	if c.IsDefault {
-		_, _ = s.Exec(ctx, `UPDATE yn_onebot_connections SET is_default = ?`, FlexBool(false))
-	}
 	encToken, err := s.encryptSecret(c.AccessToken)
 	if err != nil {
 		return err
@@ -100,7 +104,7 @@ func (s *Store) CreateOneBotConnection(ctx context.Context, c *OneBotConnection)
 		return err
 	}
 	now := NowUTC()
-	_, err = s.Exec(ctx, `INSERT INTO yn_onebot_connections
+	_, err = insert(ctx, `INSERT INTO yn_onebot_connections
 		(id, name, mode, enabled, endpoint, access_token, secret, self_id, heartbeat_interval, reconnect_interval, is_default, workspace_id, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, c.Name, c.Mode, FlexBool(c.Enabled), c.Endpoint, encToken, encSecret,

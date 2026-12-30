@@ -21,6 +21,7 @@ import (
 	"yukinoticer/internal/middleware"
 	"yukinoticer/internal/onebot"
 	"yukinoticer/internal/renderer"
+	"yukinoticer/internal/settings"
 )
 
 func newTestAdminAPI(t *testing.T) (*API, *db.Store, http.Handler, *http.Cookie) {
@@ -49,7 +50,11 @@ func newTestAdminAPI(t *testing.T) (*API, *db.Store, http.Handler, *http.Cookie)
 	auth := middleware.NewAuthenticator(store)
 	corsMgr := middleware.NewCORSManager(cfg.CORS)
 	cards := renderer.NewCardRenderer(filepath.Join(tmp, "fonts"))
-	api := NewAPI(cfg, store, auth, corsMgr, nil, nil, nil, cards, nil, nil)
+	policies, err := settings.New(ctx, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := NewAPI(cfg, store, auth, corsMgr, nil, nil, nil, cards, nil, nil, policies)
 	handler := api.Handler()
 
 	// Setup root admin

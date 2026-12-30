@@ -180,6 +180,9 @@ func (s *Store) Rebind(query string) string {
 	return b.String()
 }
 
+// insertFunc allows resource creation and migration to share normalization and encryption.
+type insertFunc func(context.Context, string, ...any) (sql.Result, error)
+
 func (s *Store) Exec(ctx context.Context, query string, args ...any) (sql.Result, error) {
 	return s.SQL.ExecContext(ctx, s.Rebind(query), args...)
 }

@@ -33,7 +33,7 @@ import {
 } from '@/components/ui/card'
 import { Combobox } from '@/components/ui/combobox'
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from '@/components/ui/empty'
-import { Field, FieldDescription, FieldGroup, FieldLabel } from '@/components/ui/field'
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import {
   Sheet,
@@ -76,6 +76,17 @@ import type {
 } from '@/types'
 
 const SETTINGS_TABS = ['general', 'auth', 'security', 'listeners', 'wallpaper'] as const
+
+const POLICY_FIELDS = [
+  { key: 'delivery_retries', label: 'settings.deliveryRetries', min: 0, max: 30 },
+  { key: 'retry_backoff_ms', label: 'settings.retryBackoff', min: 1, max: 120000 },
+  { key: 'prune_interval_min', label: 'settings.pruneInterval', min: 1, max: 525600 },
+  { key: 'succeeded_job_retention_days', label: 'settings.succeededJobRetention', min: 1, max: 36500 },
+  { key: 'log_retention_days', label: 'settings.retentionDays', min: 0, max: 36500 },
+  { key: 'log_max_rows', label: 'settings.retentionMaxRows', min: 0, max: 2147483647 },
+] as const
+
+type PolicyKey = (typeof POLICY_FIELDS)[number]['key']
 
 const linesToArr = (raw: string) =>
   raw
@@ -141,12 +152,19 @@ export function SettingsPage() {
     font_en: '',
     font_zh: '',
     trusted_proxies: '',
+    delivery_retries: 2,
+    retry_backoff_ms: 500,
+    prune_interval_min: 360,
+    succeeded_job_retention_days: 7,
     log_retention_days: 30,
     log_max_rows: 50000,
     db_driver: 'sqlite',
     encryption_enabled: false,
     metrics_token_configured: false,
   })
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [policyDraft, setPolicyDraft] = useState<Partial<Record<PolicyKey, string>>>({})
+  const [savingPolicy, setSavingPolicy] = useState(false)
   const [fonts, setFonts] = useState<string[]>([])
   const [fontFiles, setFontFiles] = useState<FontFileInfo[]>([])
   const [uploadingFont, setUploadingFont] = useState(false)
@@ -193,6 +211,7 @@ export function SettingsPage() {
   // Listeners
   const [listenersResp, setListenersResp] = useState<ListenersResponse>({
     share_webhook_on_admin: true,
+    share_webhook_locked: false,
     listeners: [],
   })
   const [newPort, setNewPort] = useState('')
@@ -205,6 +224,7 @@ export function SettingsPage() {
   }, [settings])
 
   const loadBackendSettings = useCallback(async () => {
+    setLoadState('loading')
     try {
       const [s, f, ff, c, l, pk, op] = await Promise.all([
         apiFetch<SystemSettings>(API_ENDPOINTS.systemSettings, { skipLoadingBar: true }),
@@ -226,7 +246,9 @@ export function SettingsPage() {
       setPasskeyCfg(pk)
       setRpOriginsText((pk.rp_origins || []).join('\n'))
       setOAuthProviders(op || [])
+      setLoadState('ready')
     } catch (err) {
+      setLoadState('error')
       toast.error(err instanceof Error ? err.message : t('common.loadFailed'))
     }
   }, [t])
@@ -353,6 +375,7 @@ export function SettingsPage() {
   }
 
   const saveGeneral = async () => {
+    if (loadState !== 'ready') return
     try {
       await updateSettings({
         siteName: siteName.trim() || APP_CONFIG.name,
@@ -365,8 +388,6 @@ export function SettingsPage() {
         body: JSON.stringify({
           font_en: sys.font_en,
           font_zh: sys.font_zh,
-          log_retention_days: Number(sys.log_retention_days) || 0,
-          log_max_rows: Number(sys.log_max_rows) || 0,
         }),
       })
       toast.success(t('settings.savedToast'))
@@ -526,6 +547,7 @@ export function SettingsPage() {
   }
 
   const saveSecurity = async () => {
+    if (loadState !== 'ready') return
     try {
       await apiFetch(API_ENDPOINTS.systemSettings, {
         method: 'PATCH',
@@ -553,6 +575,7 @@ export function SettingsPage() {
   }
 
   const togglePrimaryShare = async (share: boolean) => {
+    if (loadState !== 'ready' || listenersResp.share_webhook_locked) return
     try {
       const updated = await apiFetch<ListenersResponse>(API_ENDPOINTS.listenersPrimary, {
         method: 'PATCH',
@@ -613,6 +636,46 @@ export function SettingsPage() {
     ...fonts.map((f) => ({ value: f, label: f })),
   ]
 
+  // Never PATCH defaults or unrelated settings. Keep empty inputs distinct from a valid zero.
+  const policyReady =
+    loadState === 'ready' && POLICY_FIELDS.every(({ key }) => Number.isInteger(sys[key]))
+  const policyPatch: Partial<Pick<SystemSettings, PolicyKey>> = {}
+  const policyFields = POLICY_FIELDS.map((field) => {
+    const { key, min, max } = field
+    const value = policyDraft[key] ?? String(sys[key])
+    const n = Number(value)
+    // An unchanged legacy limit may exceed the current maximum. Leave it intact.
+    const edited = value !== String(sys[key])
+    const invalid = edited && (!/^[0-9]+$/.test(value) || n < min || n > max)
+    if (edited && !invalid && n !== sys[key]) policyPatch[key] = n
+    return { ...field, value, invalid }
+  })
+  const canSavePolicy =
+    policyReady &&
+    !savingPolicy &&
+    Object.keys(policyPatch).length > 0 &&
+    !policyFields.some(({ invalid }) => invalid)
+
+  const savePolicy = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!canSavePolicy) return
+    setSavingPolicy(true)
+    try {
+      await apiFetch(API_ENDPOINTS.systemSettings, {
+        method: 'PATCH',
+        body: JSON.stringify(policyPatch),
+      })
+      setSys((prev) => ({ ...prev, ...policyPatch }))
+      setPolicyDraft({})
+      toast.success(t('settings.policySaved'))
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : t('common.saveFailed'))
+    } finally {
+      setSavingPolicy(false)
+    }
+  }
+
+  const limits = sys.runtime
   const origin = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:8080'
 
   return (
@@ -881,46 +944,120 @@ export function SettingsPage() {
                   />
                 </Field>
 
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <Field>
-                    <FieldLabel htmlFor="sys-ret-days">{t('settings.retentionDays')}</FieldLabel>
-                    <Input
-                      id="sys-ret-days"
-                      type="number"
-                      min={0}
-                      value={sys.log_retention_days}
-                      onChange={(e) =>
-                        setSys((p) => ({ ...p, log_retention_days: Number(e.target.value) || 0 }))
-                      }
-                    />
-                  </Field>
-                  <Field>
-                    <FieldLabel htmlFor="sys-ret-rows">{t('settings.retentionMaxRows')}</FieldLabel>
-                    <Input
-                      id="sys-ret-rows"
-                      type="number"
-                      min={0}
-                      value={sys.log_max_rows}
-                      onChange={(e) =>
-                        setSys((p) => ({ ...p, log_max_rows: Number(e.target.value) || 0 }))
-                      }
-                    />
-                  </Field>
-                </div>
-                <FieldDescription>{t('settings.retentionDesc')}</FieldDescription>
+              </FieldGroup>
+            </CardContent>
+            <CardFooter className="border-t pt-4">
+              <Button disabled={loadState !== 'ready'} onClick={() => void saveGeneral()}>
+                {t('settings.saveBtn')}
+              </Button>
+            </CardFooter>
+          </Card>
 
+          <form noValidate onSubmit={savePolicy}>
+            <Card>
+              <CardHeader>
+                <CardTitle>{t('settings.policyTitle')}</CardTitle>
+                <CardDescription>{t('settings.policyDesc')}</CardDescription>
+              </CardHeader>
+              <CardContent>
+                {policyReady ? (
+                  <FieldGroup className="grid gap-4 sm:grid-cols-2">
+                    {policyFields.map(({ key, label, value, min, max, invalid }) => (
+                      <Field key={key} data-invalid={invalid} data-disabled={savingPolicy}>
+                        <FieldLabel htmlFor={key}>{t(label)}</FieldLabel>
+                        <Input
+                          id={key}
+                          type="number"
+                          inputMode="numeric"
+                          min={min}
+                          max={max}
+                          step={1}
+                          required
+                          disabled={savingPolicy}
+                          value={value}
+                          aria-invalid={invalid}
+                          aria-describedby={invalid ? `${key}-error` : undefined}
+                          onChange={(event) => {
+                            const raw = event.target.value
+                            setPolicyDraft((prev) => ({ ...prev, [key]: raw }))
+                          }}
+                        />
+                        {invalid && (
+                          <FieldError id={`${key}-error`}>
+                            {t('settings.policyRange', { min, max })}
+                          </FieldError>
+                        )}
+                      </Field>
+                    ))}
+                    <FieldDescription className="sm:col-span-2">
+                      {t('settings.retentionDesc')}
+                    </FieldDescription>
+                  </FieldGroup>
+                ) : loadState === 'loading' ? (
+                  <div role="status" className="flex items-center gap-2">
+                    <Spinner /> {t('common.loading')}
+                  </div>
+                ) : (
+                  <FieldError>{t('settings.policyLoadFailed')}</FieldError>
+                )}
+              </CardContent>
+              <CardFooter>
+                {!policyReady && loadState !== 'loading' ? (
+                  <Button type="button" variant="outline" onClick={() => void loadBackendSettings()}>
+                    {t('common.refresh')}
+                  </Button>
+                ) : (
+                  <Button type="submit" disabled={!canSavePolicy}>
+                    {savingPolicy && <Spinner data-icon="inline-start" />}
+                    {t('settings.policySave')}
+                  </Button>
+                )}
+              </CardFooter>
+            </Card>
+          </form>
+
+          {loadState === 'ready' && limits && (
+            <Card>
+              <CardHeader>
+                <CardTitle>{t('settings.runtimeTitle')}</CardTitle>
+                <CardDescription>{t('settings.runtimeDesc')}</CardDescription>
+              </CardHeader>
+              <CardContent className="flex flex-col gap-4">
+                <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                  {[
+                    { label: t('settings.runtimeWorkers'), value: limits.workers, configured: limits.configured_workers },
+                    { label: t('settings.runtimeConnections'), value: limits.connections, configured: limits.configured_connections },
+                    { label: t('settings.runtimeBody'), value: `${limits.max_body_bytes.toLocaleString(locale)} B` },
+                    { label: t('settings.runtimeTimeout'), value: `${limits.notification_timeout_ms.toLocaleString(locale)} ms` },
+                  ].map(({ label, value, configured }) => (
+                    <div key={label} className="flex flex-col gap-1">
+                      <dt className="text-sm text-muted-foreground">{label}</dt>
+                      <dd className="flex flex-wrap items-center gap-2 font-medium tabular-nums">
+                        {value}
+                        {configured !== undefined && configured !== value && (
+                          <Badge variant="outline">{t('settings.runtimeConfigured', { value: configured })}</Badge>
+                        )}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                {sys.db_driver === 'sqlite' && (
+                  <p className="text-sm text-muted-foreground">{t('settings.runtimeSQLite')}</p>
+                )}
+              </CardContent>
+              <CardFooter className="border-t pt-4">
                 <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
-                  <div className="flex items-center gap-2">
-                    <span>Database Driver:</span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span>{t('settings.dbDriver')}:</span>
                     <Badge variant="outline">{sys.db_driver}</Badge>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span>{t('settings.encStatus')}:</span>
                     <Badge variant={sys.encryption_enabled ? 'success' : 'outline'}>
                       {sys.encryption_enabled ? t('settings.encEnabled') : t('settings.encDisabled')}
                     </Badge>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span>{t('settings.metricsStatus')}:</span>
                     <Badge variant={sys.metrics_token_configured ? 'success' : 'outline'}>
                       {sys.metrics_token_configured
@@ -929,12 +1066,9 @@ export function SettingsPage() {
                     </Badge>
                   </div>
                 </div>
-              </FieldGroup>
-            </CardContent>
-            <CardFooter className="border-t pt-4">
-              <Button onClick={() => void saveGeneral()}>{t('settings.saveBtn')}</Button>
-            </CardFooter>
-          </Card>
+              </CardFooter>
+            </Card>
+          )}
         </TabsContent>
 
         <TabsContent value="auth" className="flex flex-col gap-4">
@@ -1291,7 +1425,9 @@ export function SettingsPage() {
               </FieldGroup>
             </CardContent>
             <CardFooter className="border-t pt-4">
-              <Button onClick={() => void saveSecurity()}>{t('settings.saveBtn')}</Button>
+              <Button disabled={loadState !== 'ready'} onClick={() => void saveSecurity()}>
+                {t('settings.saveBtn')}
+              </Button>
             </CardFooter>
           </Card>
         </TabsContent>
@@ -1305,14 +1441,26 @@ export function SettingsPage() {
             <CardContent className="flex flex-col gap-4">
               <Field
                 orientation="horizontal"
+                data-disabled={loadState !== 'ready' || listenersResp.share_webhook_locked}
                 className="items-center justify-between rounded-lg border p-3"
               >
                 <div>
-                  <FieldLabel htmlFor="share-wh">{t('settings.shareWebhook')}</FieldLabel>
-                  <FieldDescription>{t('settings.shareWebhookDesc')}</FieldDescription>
+                  <FieldLabel htmlFor="share-wh" className="flex-wrap">
+                    {t('settings.shareWebhook')}
+                    {listenersResp.share_webhook_source && (
+                      <Badge variant="outline">{t(`settings.source_${listenersResp.share_webhook_source}`)}</Badge>
+                    )}
+                  </FieldLabel>
+                  <FieldDescription id="share-wh-desc">
+                    {listenersResp.share_webhook_locked
+                      ? t('settings.shareWebhookLocked')
+                      : t('settings.shareWebhookDesc')}
+                  </FieldDescription>
                 </div>
                 <Switch
                   id="share-wh"
+                  aria-describedby="share-wh-desc"
+                  disabled={loadState !== 'ready' || listenersResp.share_webhook_locked}
                   checked={listenersResp.share_webhook_on_admin}
                   onCheckedChange={(v) => void togglePrimaryShare(v)}
                 />
@@ -1352,11 +1500,17 @@ export function SettingsPage() {
                       <TableCell>
                         <Badge variant={l.role === 'primary' ? 'default' : 'outline'}>
                           {l.role === 'primary'
-                            ? t('settings.rolePrimary')
+                            ? t(
+                                listenersResp.share_webhook_on_admin
+                                  ? 'settings.rolePrimary'
+                                  : 'settings.roleAdminOnly',
+                              )
                             : t('settings.roleWebhookOnly')}
                         </Badge>
                       </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">{l.source}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        {t(l.source === 'managed' ? 'settings.source_database' : 'settings.source_config')}
+                      </TableCell>
                       <TableCell>
                         <Badge variant={l.listening ? 'success' : l.error ? 'destructive' : 'outline'}>
                           {l.listening ? t('onebot.online') : l.error || t('common.disabled')}

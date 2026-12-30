@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -163,59 +165,100 @@ func (s *Store) DeleteBlackWord(ctx context.Context, word string) error {
 
 // System config helpers
 func (s *Store) GetSystemConfig(ctx context.Context, key string) (string, error) {
-	if s.cache != nil {
-		if cached, ok := s.cache.getSysConfig(key); ok {
-			return cached, nil
+	value, _, err := s.LookupSystemConfig(ctx, key)
+	return value, err
+}
+
+// LookupSystemConfig distinguishes a missing row from an intentionally empty value.
+func (s *Store) LookupSystemConfig(ctx context.Context, key string) (string, bool, error) {
+	if c := s.cache; c != nil {
+		c.sysMu.RLock()
+		entry, ok := c.sysConfig[key]
+		c.sysMu.RUnlock()
+		if ok {
+			return entry.value, entry.exists, nil
+		}
+		// Serialize cache fills with writers so an old read cannot replace a newer commit.
+		c.sysMu.Lock()
+		defer c.sysMu.Unlock()
+		if entry, ok := c.sysConfig[key]; ok {
+			return entry.value, entry.exists, nil
 		}
 	}
-	var val string
-	err := s.QueryRow(ctx, `SELECT value FROM webhook_system_config WHERE `+s.quoteIdent("key")+` = ?`, key).Scan(&val)
-	if errors.Is(err, sql.ErrNoRows) {
-		if s.cache != nil {
-			s.cache.setSysConfig(key, "")
-		}
-		return "", nil
-	}
-	if err != nil {
-		return "", err
+	var value string
+	err := s.QueryRow(ctx, `SELECT value FROM webhook_system_config WHERE `+s.quoteIdent("key")+` = ?`, key).Scan(&value)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return "", false, err
 	}
 	if s.cache != nil {
-		s.cache.setSysConfig(key, val)
+		s.cache.sysConfig[key] = cachedSetting{value: value, exists: err == nil}
 	}
-	return val, nil
+	return value, err == nil, nil
 }
 
 func (s *Store) SetSystemConfig(ctx context.Context, key, value string) error {
+	return s.SetSystemConfigs(ctx, map[string]string{key: value})
+}
+
+// SetSystemConfigs publishes the batch to the cache only after the entire transaction commits.
+func (s *Store) SetSystemConfigs(ctx context.Context, values map[string]string) error {
+	if len(values) == 0 {
+		return nil
+	}
+	if s.cache != nil {
+		s.cache.sysMu.Lock()
+		defer s.cache.sysMu.Unlock()
+	}
+	tx, err := s.SQL.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	k := s.quoteIdent("key")
-	var err error
-	switch s.Dialect {
-	case DialectMySQL:
-		_, err = s.Exec(ctx,
-			`INSERT INTO webhook_system_config (`+k+`, value) VALUES (?, ?)
-			 ON DUPLICATE KEY UPDATE value = VALUES(value)`, key, value)
-	default:
-		_, err = s.Exec(ctx,
-			`INSERT INTO webhook_system_config (`+k+`, value) VALUES (?, ?)
-			 ON CONFLICT(`+k+`) DO UPDATE SET value = excluded.value`, key, value)
+	query := `INSERT INTO webhook_system_config (` + k + `, value) VALUES (?, ?) `
+	if s.Dialect == DialectMySQL {
+		query += `ON DUPLICATE KEY UPDATE value = VALUES(value)`
+	} else {
+		query += `ON CONFLICT(` + k + `) DO UPDATE SET value = excluded.value`
 	}
-	if err == nil && s.cache != nil {
-		s.cache.setSysConfig(key, value)
+	query = s.Rebind(query)
+	for _, key := range slices.Sorted(maps.Keys(values)) {
+		if _, err := tx.ExecContext(ctx, query, key, values[key]); err != nil {
+			return err
+		}
 	}
-	return err
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if s.cache != nil {
+		for key, value := range values {
+			s.cache.sysConfig[key] = cachedSetting{value: value, exists: true}
+		}
+	}
+	return nil
 }
 
 func (s *Store) DeleteSystemConfig(ctx context.Context, key string) error {
+	if s.cache != nil {
+		s.cache.sysMu.Lock()
+		defer s.cache.sysMu.Unlock()
+	}
 	_, err := s.Exec(ctx, `DELETE FROM webhook_system_config WHERE `+s.quoteIdent("key")+` = ?`, key)
 	if err == nil && s.cache != nil {
-		s.cache.invalidateSysConfig(key)
+		delete(s.cache.sysConfig, key)
 	}
 	return err
 }
 
 func (s *Store) GetSystemBool(ctx context.Context, key string, fallback bool) bool {
+	value, _ := s.ReadSystemBool(ctx, key, fallback)
+	return value
+}
+
+func (s *Store) ReadSystemBool(ctx context.Context, key string, fallback bool) (bool, error) {
 	val, err := s.GetSystemConfig(ctx, key)
 	if err != nil || strings.TrimSpace(val) == "" {
-		return fallback
+		return fallback, err
 	}
-	return parseBoolString(val)
+	return parseBoolString(val), nil
 }

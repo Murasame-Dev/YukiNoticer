@@ -5,6 +5,10 @@ build/
 release/
 tmp/
 /yukinoticer
+/YukiNoticer
+/.gocache/
+/.go-cache/
+/.gopath/
 *.exe
 *.dll
 *.so
@@ -20,39 +24,52 @@ logs/
 *.db
 *.db-wal
 *.db-shm
+*.db-journal
 *.db.bak
 *.sqlite
 *.sqlite3
+*.sqlite-*
+*.sqlite3-*
+/uploads/
 fonts/*
 !fonts/.gitkeep
 
 # Local and secret configuration (keep *.example.* templates tracked)
-configs/config.yaml
-configs/config.yml
-configs/config.prod.yaml
-configs/config.prod.yml
-configs/config.production.yaml
-configs/config.production.yml
-configs/*.local.yaml
-configs/*.local.yml
-!configs/*.example.yaml
-!configs/*.example.yml
+/config.yaml
+/config.yml
+/config.*.yaml
+/config.*.yml
+!/config.example.yaml
+!/config.example.yml
+/configs/*.yaml
+/configs/*.yml
+/configs/*.yaml.*
+/configs/*.yml.*
+!/configs/*.example.yaml
+!/configs/*.example.yml
 docker-compose.yml
 docker-compose.yaml
 docker-compose.override.yml
+docker-compose.override.yaml
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
+!.env.*.example
+*.key
+*.pem
+*.p12
+*.pfx
 
 # Frontend (Node / Vite / pnpm)
-web/node_modules/
+node_modules/
+.pnpm-store/
 web/dist/*
 !web/dist/.gitkeep
+# This prebuilt archive is a required go:embed input for `go run .`.
+*.zip
+!/web/ui.zip
 web/.vite/
 web/*.tsbuildinfo
-web/.env
-web/.env.local
-web/.env.*.local
 npm-debug.log*
 pnpm-debug.log*
 

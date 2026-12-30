@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"yukinoticer/internal/middleware"
 	"yukinoticer/internal/onebot"
 	"yukinoticer/internal/renderer"
+	"yukinoticer/internal/settings"
 	"yukinoticer/internal/webhook"
 	webui "yukinoticer/web"
 )
@@ -47,13 +49,20 @@ func TestSharedAndIsolatedWebhookPorts(t *testing.T) {
 
 	ob := onebot.NewManager(store, nil, 2*time.Second)
 	defer ob.Shutdown()
-	disp := webhook.NewDispatcher(store, ob, renderer.NewCardRenderer(""), cfg.Worker, nil)
+	policies, err := settings.New(ctx, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	disp := webhook.NewDispatcher(store, ob, renderer.NewCardRenderer(""), cfg.Worker, policies, nil)
 	disp.Start()
 	defer disp.Shutdown(context.Background())
 
 	corsMgr := middleware.NewCORSManager(cfg.CORS)
 	whHandler := webhook.NewHandler(store, disp, middleware.NewRateLimiter(), 1<<20)
 	mgr := NewManager(cfg, store, corsMgr, whHandler, nil)
+	if enabled, source := mgr.ShareWebhookStatus(); !enabled || source != "config" {
+		t.Fatalf("initial source: %s", source)
+	}
 
 	adminStub := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -95,6 +104,9 @@ func TestSharedAndIsolatedWebhookPorts(t *testing.T) {
 	if err := mgr.SetShareWebhookOnAdmin(ctx, false); err != nil {
 		t.Fatal(err)
 	}
+	if enabled, source := mgr.ShareWebhookStatus(); enabled || source != "database" {
+		t.Fatalf("saved source: %s", source)
+	}
 	rec = httptest.NewRecorder()
 	primary.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/webhook/p1?token=tok1", bytes.NewBufferString(`{"k":"v"}`)))
 	if rec.Code != http.StatusNotFound {
@@ -107,6 +119,46 @@ func TestSharedAndIsolatedWebhookPorts(t *testing.T) {
 	}
 }
 
+func TestWebhookSharingDeploymentLock(t *testing.T) {
+	ctx := t.Context()
+	cfg := config.Default()
+	cfg.Database.DSN = ":memory:"
+	store, err := db.Open(cfg.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if err := store.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetSystemConfig(ctx, ShareWebhookConfigKey, "true"); err != nil {
+		t.Fatal(err)
+	}
+	for _, cli := range []bool{false, true} {
+		cfg.Server.ShareWebhookCLI = cli
+		cfg.Server.ShareWebhookOnAdmin = !cli
+		cfg.Server.ForceDisableAdminWebhook = !cli
+		mgr := NewManager(cfg, store, nil, nil, nil)
+		wantSource := "forced"
+		if cli {
+			wantSource = "cli"
+		}
+		if _, source := mgr.ShareWebhookStatus(); source != wantSource {
+			t.Errorf("source = %s, want %s", source, wantSource)
+		}
+		if mgr.ShareWebhookOnAdmin() || !mgr.ShareWebhookLocked() {
+			t.Fatal("stored true bypassed lock")
+		}
+		if err := mgr.SetShareWebhookOnAdmin(ctx, true); err == nil {
+			t.Fatal("API bypassed lock")
+		}
+	}
+	cfg.Server.ShareWebhookCLI = false
+	if !NewManager(cfg, store, nil, nil, nil).ShareWebhookOnAdmin() {
+		t.Fatal("stored value was not preserved")
+	}
+}
+
 func TestEmbeddedSPAHandler(t *testing.T) {
 	h := NewSPAHandlerWithFS("", "", webui.DistFS())
 
@@ -115,6 +167,26 @@ func TestEmbeddedSPAHandler(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `<div id="root">`) {
 		t.Fatalf("expected embedded index.html, got code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// A shell without its JS/CSS is not a working WebUI.
+	assets := regexp.MustCompile(`(?:src|href)="(/assets/[^"?]+[.](?:js|css))"`).FindAllStringSubmatch(rec.Body.String(), -1)
+	seen := map[string]bool{}
+	for _, match := range assets {
+		asset := httptest.NewRecorder()
+		h.ServeHTTP(asset, httptest.NewRequest(http.MethodGet, match[1], nil))
+		if asset.Code != http.StatusOK || asset.Body.Len() == 0 || strings.Contains(asset.Header().Get("Content-Type"), "text/html") {
+			t.Fatalf("cannot load %s", match[1])
+		}
+		seen[filepath.Ext(match[1])] = true
+	}
+	if !seen[".js"] || !seen[".css"] {
+		t.Fatalf("missing WebUI entry assets: %v", assets)
+	}
+	missing := httptest.NewRecorder()
+	h.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "/assets/stale.js", nil))
+	if missing.Code != http.StatusNotFound {
+		t.Fatalf("missing asset returned %d", missing.Code)
 	}
 
 	// Client-side SPA route fallback

@@ -275,6 +275,8 @@ export interface ListenerInfo {
 
 export interface ListenersResponse {
   share_webhook_on_admin: boolean
+  share_webhook_locked: boolean
+  share_webhook_source?: 'config' | 'cli' | 'database' | 'forced' | 'unavailable'
   listeners: ListenerInfo[]
 }
 
@@ -292,11 +294,23 @@ export interface CORSConfig {
 }
 
 export interface SystemSettings {
+  runtime?: {
+    configured_workers: number
+    workers: number
+    configured_connections: number
+    connections: number
+    max_body_bytes: number
+    notification_timeout_ms: number
+  }
   secure_mode: boolean
   nginx_mode: boolean
   font_en: string
   font_zh: string
   trusted_proxies: string
+  delivery_retries: number
+  retry_backoff_ms: number
+  prune_interval_min: number
+  succeeded_job_retention_days: number
   log_retention_days: number
   log_max_rows: number
   db_driver: string

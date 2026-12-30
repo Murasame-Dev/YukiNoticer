@@ -213,6 +213,10 @@ func (s *Store) GetOAuthProvider(ctx context.Context, id string) (*OAuthProvider
 }
 
 func (s *Store) CreateOAuthProvider(ctx context.Context, p *OAuthProvider) error {
+	return s.insertOAuthProvider(ctx, p, s.Exec)
+}
+
+func (s *Store) insertOAuthProvider(ctx context.Context, p *OAuthProvider, insert insertFunc) error {
 	if strings.TrimSpace(p.ID) == "" {
 		p.ID = slugifyID(p.Name)
 	}
@@ -228,7 +232,7 @@ func (s *Store) CreateOAuthProvider(ctx context.Context, p *OAuthProvider) error
 		return err
 	}
 	now := NowUTC()
-	_, err = s.Exec(ctx, `INSERT INTO yn_oauth_providers
+	_, err = insert(ctx, `INSERT INTO yn_oauth_providers
 		(id, name, kind, enabled, client_id, client_secret, issuer_url, auth_url, token_url, userinfo_url, redirect_url, scopes, username_claim, email_claim, allow_signup, auto_link_by_email, default_role, created_at, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		strings.TrimSpace(p.ID), strings.TrimSpace(p.Name), strings.ToLower(strings.TrimSpace(p.Kind)),
