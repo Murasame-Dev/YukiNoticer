@@ -8,7 +8,8 @@ FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-alpine AS web-builder
 ARG PNPM_VERSION
 WORKDIR /src/web
 RUN npm install -g "pnpm@${PNPM_VERSION}"
-COPY web/package.json web/pnpm-lock.yaml ./
+# pnpm reads the esbuild script allowlist during installation.
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
 RUN pnpm run build:dist
