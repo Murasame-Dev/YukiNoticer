@@ -1,25 +1,72 @@
+# Go build, test, and hot-reload artifacts
 bin/
+/dist/
+build/
+release/
+tmp/
+/yukinoticer
 *.exe
 *.dll
 *.so
 *.dylib
 *.test
 *.out
+coverage.*
 
+# Runtime data, databases, logs, and uploaded fonts
 data/
+logs/
+*.log
 *.db
 *.db-wal
 *.db-shm
+*.db.bak
+*.sqlite
+*.sqlite3
 fonts/*
 !fonts/.gitkeep
-configs/config.yaml
 
+# Local and secret configuration (keep *.example.* templates tracked)
+configs/config.yaml
+configs/config.yml
+configs/config.prod.yaml
+configs/config.prod.yml
+configs/config.production.yaml
+configs/config.production.yml
+configs/*.local.yaml
+configs/*.local.yml
+!configs/*.example.yaml
+!configs/*.example.yml
+docker-compose.yml
+docker-compose.yaml
+docker-compose.override.yml
+.env
+.env.local
+.env.*.local
+
+# Frontend (Node / Vite / pnpm)
 web/node_modules/
 web/dist/*
 !web/dist/.gitkeep
+web/.vite/
+web/*.tsbuildinfo
 web/.env
+web/.env.local
+web/.env.*.local
+npm-debug.log*
+pnpm-debug.log*
 
+# Local reference directories
 webhookbot/
 shadcn-ui-template/
+
+# IDEs and OS files
+.idea/
+/.vscode/*
+!/.vscode/launch.json
+*.swp
+*.swo
+*~
 .DS_Store
 Thumbs.db
+desktop.ini

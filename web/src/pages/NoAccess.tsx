@@ -76,7 +76,7 @@ export function NoAccessPage() {
 
       <main className="flex flex-1 items-center justify-center p-4 md:p-6">
         <Card className="w-full max-w-lg">
-          <CardHeader className="items-center gap-3 text-center">
+          <CardHeader className="flex flex-col items-center gap-3 text-center">
             <div className="flex size-12 items-center justify-center rounded-full bg-muted text-muted-foreground">
               <ShieldAlertIcon className="size-6" />
             </div>
